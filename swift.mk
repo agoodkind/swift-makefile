@@ -475,6 +475,10 @@ export SWIFT_MK_SWIFTPM_CACHE_PATH
 # introduced `swift build` compilation caching.
 SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED := $(shell sc=$$(command -v swiftc 2>/dev/null || true); if [ -z "$$sc" ]; then printf 'NO'; elif "$$sc" -frontend -help-hidden 2>&1 | grep -q -- '-cache-compile-job'; then printf 'YES'; else v=$$("$$sc" -version 2>&1 | sed -n 's/.*Swift version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p'); set -- $$v; maj=$${1:-0}; min=$${2:-0}; if [ "$$maj" -gt 6 ] || { [ "$$maj" -eq 6 ] && [ "$$min" -ge 3 ]; }; then printf 'YES'; else printf 'NO'; fi; fi)
 export SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED
+# Apple Clang caches C++ compilation jobs in the same LLVM CAS store when the
+# active compiler supports both -fcache-compile-job and -fdepscan=inline.
+SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED := $(shell cc=$$(command -v clang 2>/dev/null || true); if [ -n "$$cc" ] && "$$cc" -cc1 -help 2>&1 | grep -q -- '-fcache-compile-job' && "$$cc" --help-hidden 2>&1 | grep -q -- '-fdepscan='; then printf 'YES'; else printf 'NO'; fi)
+export SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED
 # `toolchain generate` uses the exported path for Xcode.app's DerivedData.
 export SWIFT_MK_DERIVED_DATA
 SWIFT_MK_SWIFTPM_CACHE_ENABLED := NO

@@ -170,7 +170,7 @@ public enum SwiftPM {
   public static func binPath(_ request: Request) -> String? {
     Output.debug("swiftpm: resolving bin path")
     let arguments =
-      ["build"] + cacheArguments() + packageArguments(request)
+      ["build"] + cacheArguments(for: request) + packageArguments(request)
       + configurationArguments(request) + ["--show-bin-path"]
     let result = BuildLock.withLock {
       Shell.runStreamingStderr("swift", arguments, environment: request.environment)
@@ -310,7 +310,7 @@ public enum SwiftPM {
   /// The one place a `swift` subcommand is spawned, inside the per-worktree build lock.
   static func runSwift(_ subcommand: String, _ request: Request, extra: [String]) -> Int32 {
     let arguments =
-      [subcommand] + cacheArguments() + packageArguments(request)
+      [subcommand] + cacheArguments(for: request) + packageArguments(request)
       + configurationArguments(request) + extra + request.extraArguments
     return BuildLock.withLock {
       Shell.runForwardingOutput("swift", arguments, environment: request.environment)
@@ -318,65 +318,6 @@ public enum SwiftPM {
   }
 
   // MARK: Argument assembly
-
-  /// The shared SwiftPM cache flags the make layer computes, injected by the engine so
-  /// no consumer hand-rolls them. Includes compilation-cache flags when the engine's
-  /// `SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED` flag is YES.
-  static func cacheArguments() -> [String] {
-    var args = Env.words(Env.get("SWIFT_MK_SWIFTPM_CACHE_ARGS"))
-    let compileFlags = compileCacheArguments()
-    args.append(contentsOf: compileFlags)
-    if !compileFlags.isEmpty {
-      args.append(contentsOf: ["--build-system", "native"])
-    }
-    return args
-  }
-
-  /// The LLVM compilation-cache flags for `swift build`/`swift test` when the enable
-  /// flag is YES and the CAS store path is usable. The make layer sets the enable flag
-  /// on by default on any toolchain that supports `-cache-compile-job` (Swift 6.3+) and
-  /// to NO otherwise, so these flags never reach an unsupporting compiler.
-  ///
-  /// Internal, not private, so the dead-code gate forwards the same flags to periphery's
-  /// own `swift build`. A gate build in a different module mode than the product build
-  /// leaves `.build/Modules/*.swiftmodule` the explicit-module-build product build cannot
-  /// reuse, so both must build in one mode.
-  static func compileCacheArguments() -> [String] {
-    guard Env.get("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED") == "YES" else {
-      return []
-    }
-    // Resolve the store path the same way the cache-path list does. The engine owns
-    // this cache with no consumer opt-out, so a disable token is ignored (the value only
-    // relocates the store), and the path always resolves.
-    guard
-      let path = Toolchain.resolvedSharedCachePath(
-        "SWIFT_MK_SWIFTPM_CACHE_PATH",
-        defaultSubdirectory: "SwiftPMCompilationCache",
-        honorDisableToken: false)
-    else {
-      return []
-    }
-    var flags: [String] = [
-      "-Xswiftc",
-      "-explicit-module-build",
-      "-Xswiftc",
-      "-cache-compile-job",
-      "-Xswiftc",
-      "-cas-path",
-      "-Xswiftc",
-      path,
-    ]
-    if isTruthy(Env.get("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS")) {
-      flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
-    }
-    return flags
-  }
-
-  /// Whether a raw env-variable value is truthy. Matches the same token set as the
-  /// swift.mk `filter` lists for `_DIAGNOSTICS` flags.
-  private static func isTruthy(_ value: String) -> Bool {
-    ["1", "true", "yes", "on"].contains(value.lowercased())
-  }
 
   static func packageArguments(_ request: Request) -> [String] {
     guard let packagePath = request.packagePath else {
