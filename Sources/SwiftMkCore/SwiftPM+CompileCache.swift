@@ -49,18 +49,25 @@ extension SwiftPM {
       "-Xswiftc", "-explicit-module-build",
       "-Xswiftc", "-cache-compile-job",
       "-Xswiftc", "-cas-path", "-Xswiftc", path,
-      "-Xswiftc", "-scanner-prefix-map-sdk", "-Xswiftc", "/^sdk",
-      "-Xswiftc", "-scanner-prefix-map-toolchain", "-Xswiftc", "/^toolchain",
     ]
+    #if os(macOS)
+      // Linux uses `/` as its SDK path, which Clang rejects in -fdepscan-prefix-map.
+      flags.append(contentsOf: [
+        "-Xswiftc", "-scanner-prefix-map-sdk", "-Xswiftc", "/^sdk",
+        "-Xswiftc", "-scanner-prefix-map-toolchain", "-Xswiftc", "/^toolchain",
+      ])
+    #endif
     if diagnosticsEnabled {
       flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
     }
     if environmentValue("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", in: environment) == "YES" {
-      flags.append(contentsOf: [
-        "-Xcxx", "-fdepscan=inline",
-        "-Xcxx", "-fdepscan-prefix-map-sdk=/^sdk",
-        "-Xcxx", "-fdepscan-prefix-map-toolchain=/^toolchain",
-      ])
+      flags.append(contentsOf: ["-Xcxx", "-fdepscan=inline"])
+      #if os(macOS)
+        flags.append(contentsOf: [
+          "-Xcxx", "-fdepscan-prefix-map-sdk=/^sdk",
+          "-Xcxx", "-fdepscan-prefix-map-toolchain=/^toolchain",
+        ])
+      #endif
       for mapping in cxxPrefixMaps(packagePath: packagePath, environment: environment) {
         flags.append(contentsOf: ["-Xcxx", "-fdepscan-prefix-map=\(mapping)"])
       }

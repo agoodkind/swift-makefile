@@ -87,17 +87,21 @@ enum SwiftPMTests {
       restoreEnv("SWIFT_MK_SWIFTPM_CACHE_ARGS", priorArgs)
     }
     let args = SwiftPM.cacheArguments()
-    let expected = [
+    var expected = [
       "-Xswiftc", "-explicit-module-build",
       "-Xswiftc", "-cache-compile-job",
       "-Xswiftc", "-cas-path",
       "-Xswiftc", "/tmp/x",
-      "-Xswiftc", "-scanner-prefix-map-sdk",
-      "-Xswiftc", "/^sdk",
-      "-Xswiftc", "-scanner-prefix-map-toolchain",
-      "-Xswiftc", "/^toolchain",
-      "--build-system", "native",
     ]
+    #if os(macOS)
+      expected.append(contentsOf: [
+        "-Xswiftc", "-scanner-prefix-map-sdk",
+        "-Xswiftc", "/^sdk",
+        "-Xswiftc", "-scanner-prefix-map-toolchain",
+        "-Xswiftc", "/^toolchain",
+      ])
+    #endif
+    expected.append(contentsOf: ["--build-system", "native"])
     let suffix = Array(args.suffix(expected.count))
     #expect(suffix == expected, "expected compile-cache flags at end of \(args)")
     #expect(!args.contains("-Rcache-compile-job"), "diagnostics flag must be absent when unset")
@@ -135,8 +139,13 @@ enum SwiftPMTests {
       ])
     let args = SwiftPM.cacheArguments(for: request)
     #expect(args.contains("-fdepscan=inline"))
-    #expect(args.contains("-fdepscan-prefix-map-sdk=/^sdk"))
-    #expect(args.contains("-fdepscan-prefix-map-toolchain=/^toolchain"))
+    #if os(macOS)
+      #expect(args.contains("-fdepscan-prefix-map-sdk=/^sdk"))
+      #expect(args.contains("-fdepscan-prefix-map-toolchain=/^toolchain"))
+    #else
+      #expect(!args.contains("-fdepscan-prefix-map-sdk=/^sdk"))
+      #expect(!args.contains("-fdepscan-prefix-map-toolchain=/^toolchain"))
+    #endif
     #expect(args.contains("-fcache-compile-job"))
     #expect(args.contains("-fcas-path"))
     #expect(args.contains("-Rcompile-job-cache"))
