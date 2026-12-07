@@ -16,7 +16,7 @@ import Testing
 
 enum ReleaseEngineTests {}
 
-private let releaseTag = "26.10.99"
+let releaseTag = "26.10.99"
 private let engineAsset = "swift-mk-engine_darwin_arm64.dmg"
 private let checksumsAsset = "checksums.txt"
 private let resourceBundleName = "swift-makefile_SwiftMkCore.bundle"
@@ -69,7 +69,7 @@ private let rawSwiftMkPath = "/raw/swift.mk"
 // MARK: - ReleasePaths
 
 /// ReleasePaths stores request paths for one repository and the fixed test tag.
-private struct ReleasePaths {
+struct ReleasePaths {
   let latest: String
   let tag: String
   let checksums: String
@@ -336,7 +336,7 @@ private func runReleaseHelper(
 }
 
 /// Keep release discovery and asset downloads on the local source-tarball server.
-private func serveRelease(
+func serveRelease(
   _ server: FetchServer, paths: ReleasePaths, dmg: [UInt8], checksums: String
 ) {
   server.setRoute(
@@ -392,7 +392,7 @@ private func resolveEngine(
 /// make() creates a dmg with a swift-mk shell script and one resource bundle, then
 /// returns its bytes and a checksums.txt line with the SHA-256 digest and asset name.
 /// Callers use OffPoolWork because hdiutil blocks the calling thread.
-private struct EngineDmgFixture {
+struct EngineDmgFixture {
   let directory: String
   let dmg: [UInt8]
   let checksums: String
@@ -432,6 +432,6 @@ private struct EngineDmgFixture {
 
 // MARK: - ReleaseEngineFixtureError
 
-private enum ReleaseEngineFixtureError: Error {
+enum ReleaseEngineFixtureError: Error {
   case hdiutilFailed(String)
 }
