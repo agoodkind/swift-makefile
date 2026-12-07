@@ -445,20 +445,11 @@ swift_mk_cleanup_release_work_dir() {
     rm -rf "${work_dir}"
 }
 
-# Release binaries use a tag record because source content keys apply only to
-# locally compiled engines.
 swift_mk_install_release_tag() {
-    local repo
-    local tag
-    local output_path
-    local output_dir
-    local tag_path
-    local work_dir
-    local bundle_path
-    local bundle_name
+    local repo="$1"
+    local tag="$2"
+    local output_path output_dir tag_path work_dir bundle_path bundle_name
 
-    repo="$1"
-    tag="$2"
     output_path=$(swift_mk_output_path)
     output_dir=$(dirname "${output_path}")
     tag_path="${output_path}.release-tag"
@@ -475,6 +466,7 @@ swift_mk_install_release_tag() {
         swift_mk_cleanup_release_work_dir "${work_dir}"
         return 1
     fi
+
     shopt -s nullglob
     for bundle_path in "${work_dir}/stage"/*.bundle; do
         bundle_name=$(basename "${bundle_path}")
@@ -482,25 +474,22 @@ swift_mk_install_release_tag() {
         mv "${bundle_path}" "${output_dir}/${bundle_name}"
     done
     shopt -u nullglob
+
     mv "${work_dir}/stage/swift-mk" "${output_path}"
     swift_mk_cleanup_release_work_dir "${work_dir}"
-    # Deleting the source key requires a rebuild after a switch to source mode.
     rm -f "${output_path}.key" "${tag_path}"
+
     swift_mk_link_index_store "${output_dir}"
     swift_mk_verify_launch "${output_path}" "${tag}"
-    # Write the tag last. If this new binary fails its launch check, the next
-    # resolve must download it again.
     printf "%s\n" "${tag}" > "${tag_path}"
 }
 
 swift_mk_install_release() {
-    local record_path
-    local repo
-    local tag
-
+    local record_path repo tag
     record_path=$(swift_mk_release_record_path)
     repo=$(swift_mk_record_field "${record_path}" repo)
     tag=$(swift_mk_record_field "${record_path}" tag)
+
     if [[ -z "${repo}" || -z "${tag}" ]]; then
         printf "swift-mk: %s does not record a repo and a tag\n" "${record_path}" >&2
         return 1
@@ -508,24 +497,19 @@ swift_mk_install_release() {
     swift_mk_install_release_tag "${repo}" "${tag}"
 }
 
-# Resolve the latest non-prerelease tag via GitHub's /releases/latest redirect.
 swift_mk_resolve_latest_release_tag() {
-    local repo
-    local url
-    local curl_log
-    local response
+    local repo="$1"
+    local url="${SWIFT_MK_RELEASE_BASE:-https://github.com}/${repo}/releases/latest"
+    local curl_log response status_code location tag
     local curl_status=0
-    local status_code
-    local location
-    local tag
 
-    repo="$1"
-    url="${SWIFT_MK_RELEASE_BASE:-https://github.com}/${repo}/releases/latest"
     curl_log=$(mktemp "${TMPDIR:-/tmp}/swift-mk-release-lookup.XXXXXXXX")
-    response=$(curl -sS --head --connect-timeout "${SWIFT_MK_DOWNLOAD_CONNECT_TIMEOUT}" \
+    response=$(curl -sS --head \
+        --connect-timeout "${SWIFT_MK_DOWNLOAD_CONNECT_TIMEOUT}" \
         --max-time "${SWIFT_MK_DOWNLOAD_MAX_TIME}" \
         -o /dev/null -w '%{http_code} %{redirect_url}' \
         "${url}" 2>"${curl_log}") || curl_status=$?
+
     if [[ ${curl_status} -ne 0 ]]; then
         printf "swift-mk: latest release lookup failed (curl exit %d) for %s: %s\n" \
             "${curl_status}" "${url}" "$(swift_mk_stderr_sample "${curl_log}")" >&2
@@ -533,6 +517,7 @@ swift_mk_resolve_latest_release_tag() {
         return 1
     fi
     rm -f "${curl_log}"
+
     status_code="${response%% *}"
     location="${response#* }"
     if [[ "${status_code}" != "${SWIFT_MK_HTTP_FOUND_STATUS}" ]]; then
@@ -540,6 +525,7 @@ swift_mk_resolve_latest_release_tag() {
             "${status_code}" "${url}" >&2
         return 1
     fi
+
     tag="${location##*/releases/tag/}"
     if [[ "${tag}" == "${location}" || ! "${tag}" =~ ${SWIFT_MK_RELEASE_TAG_PATTERN} ]]; then
         printf "swift-mk: latest release lookup for %s redirected to %s, which does not name a release tag\n" \
@@ -549,26 +535,13 @@ swift_mk_resolve_latest_release_tag() {
     printf "%s\n" "${tag}"
 }
 
-# Verify that a resolved release tag points to the same commit as the requested
-# ref (main or a 40-character commit SHA) so CI never uses a lagging binary when
-# a newer engine commit is still building its release.
 swift_mk_verify_release_commit() {
-    local repo
-    local tag
-    local action_ref
-    local git_remote
-    local ls_remote_log
-    local refs_output
+    local repo="$1"
+    local tag="$2"
+    local action_ref="$3"
+    local git_remote ls_remote_log refs_output sha ref expected_sha
     local ls_remote_status=0
-    local main_sha
-    local tag_peeled_sha
-    local tag_direct_sha
-    local tag_sha
-    local expected_sha
-
-    repo="$1"
-    tag="$2"
-    action_ref="$3"
+    local main_sha="" tag_peeled_sha="" tag_direct_sha="" tag_sha=""
 
     if [[ -n "${SWIFT_MK_GIT_REMOTE:-}" ]]; then
         git_remote="${SWIFT_MK_GIT_REMOTE}"
@@ -582,6 +555,7 @@ swift_mk_verify_release_commit() {
     refs_output=$(git ls-remote "${git_remote}" \
         "refs/heads/main" "refs/tags/${tag}" "refs/tags/${tag}^{}" \
         2>"${ls_remote_log}") || ls_remote_status=$?
+
     if [[ ${ls_remote_status} -ne 0 ]]; then
         printf "swift-mk: git ls-remote failed for %s (exit %d): %s\n" \
             "${git_remote}" "${ls_remote_status}" "$(swift_mk_stderr_sample "${ls_remote_log}")" >&2
@@ -590,11 +564,15 @@ swift_mk_verify_release_commit() {
     fi
     rm -f "${ls_remote_log}"
 
-    main_sha=$(printf "%s\n" "${refs_output}" | awk '$2 == "refs/heads/main" { print $1; exit }')
-    tag_peeled_sha=$(printf "%s\n" "${refs_output}" | awk -v ref="refs/tags/${tag}^{}" '$2 == ref { print $1; exit }')
-    tag_direct_sha=$(printf "%s\n" "${refs_output}" | awk -v ref="refs/tags/${tag}" '$2 == ref { print $1; exit }')
-    tag_sha="${tag_peeled_sha:-${tag_direct_sha}}"
+    while read -r sha ref; do
+        case "${ref}" in
+            "refs/heads/main")      main_sha="${sha}" ;;
+            "refs/tags/${tag}^{}")  tag_peeled_sha="${sha}" ;;
+            "refs/tags/${tag}")     tag_direct_sha="${sha}" ;;
+        esac
+    done <<< "${refs_output}"
 
+    tag_sha="${tag_peeled_sha:-${tag_direct_sha}}"
     if [[ -z "${tag_sha}" ]]; then
         printf "swift-mk: release tag %s was not found on %s\n" "${tag}" "${git_remote}" >&2
         return 1
@@ -613,19 +591,14 @@ swift_mk_verify_release_commit() {
     fi
 }
 
-# Install the published darwin arm64 release engine for a CI consumer job.
-# Returns nonzero when the platform, ref, or release state requires a source build.
 swift_mk_install_ci_release() {
-    local action_ref
-    local repo
+    local action_ref="${1:-${SWIFT_MK_ACTION_REF:-main}}"
+    local repo="${SWIFT_MK_API_REPO:-agoodkind/swift-makefile}"
     local tag
 
     if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
         return 1
     fi
-
-    action_ref="${1:-${SWIFT_MK_ACTION_REF:-main}}"
-    repo="${SWIFT_MK_API_REPO:-agoodkind/swift-makefile}"
 
     if [[ -z "${action_ref}" || "${action_ref}" == "main" || "${action_ref}" =~ ${SWIFT_MK_SHA_PATTERN} ]]; then
         if ! tag=$(swift_mk_resolve_latest_release_tag "${repo}"); then
@@ -645,14 +618,8 @@ swift_mk_install_ci_release() {
     swift_mk_install_release_tag "${repo}" "${tag}"
 }
 
-# Re-link libIndexStore.dylib and verify launch for a cached CI release binary
-# without contacting the network.
 swift_mk_verify_release_bin() {
-    local output_path
-    local output_dir
-    local tag_path
-    local tag
-
+    local output_path output_dir tag_path tag
     output_path=$(swift_mk_output_path)
     output_dir=$(dirname "${output_path}")
     tag_path="${output_path}.release-tag"
