@@ -93,6 +93,64 @@ enum ToolchainSharedCacheTests {
   }
 
   @Test
+  static func xcodebuildInjectsCompilationCacheArgsUnlessExplicitlySet() {
+    TestGlobalLock.withLock {
+      let prior = currentEnv("SWIFT_MK_XCODEBUILD_ARGS")
+      setenv(
+        "SWIFT_MK_XCODEBUILD_ARGS",
+        "COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_PREFIX_MAPPING=YES",
+        1)
+      defer { setOrUnset("SWIFT_MK_XCODEBUILD_ARGS", prior) }
+
+      let plain = Toolchain.Request(
+        generator: .xcodegen,
+        scheme: "Helper",
+        project: "App.xcodeproj")
+      let injected = Toolchain.xcodebuildArguments(plain, actions: ["build"])
+      #expect(injected.contains("COMPILATION_CACHE_ENABLE_CACHING=YES"))
+      #expect(injected.contains("SWIFT_ENABLE_PREFIX_MAPPING=YES"))
+
+      let disabled = Toolchain.Request(
+        generator: .xcodegen,
+        scheme: "Helper",
+        project: "App.xcodeproj",
+        extraArguments: ["COMPILATION_CACHE_ENABLE_CACHING=NO"])
+      let preserved = Toolchain.xcodebuildArguments(disabled, actions: ["build"])
+      #expect(preserved.contains("COMPILATION_CACHE_ENABLE_CACHING=NO"))
+      #expect(!preserved.contains("COMPILATION_CACHE_ENABLE_CACHING=YES"))
+    }
+  }
+
+  @Test
+  static func tuistInstallSkipsWhenStampMatchesAndInvalidatesOnChange() throws {
+    try withTemporaryDirectory { directory in
+      let tuistDir = directory.appendingPathComponent("Tuist", isDirectory: true)
+      let buildDir = tuistDir.appendingPathComponent(".build", isDirectory: true)
+      try FileManager.default.createDirectory(at: buildDir, withIntermediateDirectories: true)
+      let manifest = tuistDir.appendingPathComponent("Package.swift")
+      let resolved = tuistDir.appendingPathComponent("Package.resolved")
+      try "// manifest\n".write(to: manifest, atomically: true, encoding: .utf8)
+      try "{\"pins\":[]}\n".write(to: resolved, atomically: true, encoding: .utf8)
+      try "ok\n".write(
+        to: buildDir.appendingPathComponent("marker"), atomically: true, encoding: .utf8)
+
+      let initialStamp = try #require(
+        Toolchain.tuistInstallStamp(in: directory.path, tuistVersion: "4.100.0"))
+      let stampURL = directory.appendingPathComponent(Toolchain.tuistInstallStampRelativePath)
+      try initialStamp.write(to: stampURL, atomically: true, encoding: .utf8)
+
+      #expect(Toolchain.tuistBuildPopulated(in: directory.path))
+      #expect(Toolchain.installTuistDependencies(in: directory.path, tuistVersion: "4.100.0") == 0)
+
+      try "{\"pins\":[{\"identity\":\"x\"}]}\n".write(
+        to: resolved, atomically: true, encoding: .utf8)
+      let updatedStamp = try #require(
+        Toolchain.tuistInstallStamp(in: directory.path, tuistVersion: "4.100.0"))
+      #expect(updatedStamp != initialStamp)
+    }
+  }
+
+  @Test
   static func withSharedCacheEnvRestoresLiveEnvironmentValues() {
     TestGlobalLock.withLock {
       let savedModule = currentEnv("SWIFT_MK_MODULE_CACHE")

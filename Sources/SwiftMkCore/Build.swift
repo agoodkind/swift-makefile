@@ -146,9 +146,11 @@ public enum Build {
   ///   choice is not doubled.
   static func withSwiftPMCompileCache(
     _ command: String,
-    flags: [String] = SwiftPM.compileCacheArguments()
+    flags: [String]? = nil
   ) -> String {
-    guard !flags.isEmpty else {
+    let resolvedFlags =
+      flags ?? SwiftPM.compileCacheArguments(packagePath: packagePathOption(in: command))
+    guard !resolvedFlags.isEmpty else {
       return command
     }
     guard isBareSwiftCompile(command) else {
@@ -164,7 +166,23 @@ public enum Build {
     // The command string runs through `/bin/sh -c`, so each appended flag is
     // single-quoted; the CAS path under the user's home may contain characters the
     // shell would otherwise split or expand.
-    return ([command] + flags.map(shellQuoted)).joined(separator: " ")
+    return ([command] + resolvedFlags.map(shellQuoted)).joined(separator: " ")
+  }
+
+  /// Extract `--package-path <value>` from a bare SwiftPM command so C++ CAS
+  /// prefix maps align with `SwiftPM.Request(packagePath:)`.
+  private static func packagePathOption(in command: String) -> String? {
+    let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+    for (index, word) in words.enumerated() {
+      if word == "--package-path", index + 1 < words.count {
+        return words[index + 1]
+      }
+      if word.hasPrefix("--package-path=") {
+        let value = String(word.dropFirst("--package-path=".count))
+        return value.isEmpty ? nil : value
+      }
+    }
+    return nil
   }
 
   /// Whether the command is one `swift build` or `swift test` with no shell operator,

@@ -151,7 +151,12 @@ verify-build: swift-mk-bin
 				$(SWIFT_MK_POST_BUILD_SIGN_CMD) \
 				&& $(SWIFT_MK_VERIFY_ARTIFACTS_CMD) \
 				&& $(SWIFT_MK_VERIFY_PRODUCTS_CMD); \
-		}; then exit 1; fi
+		}; then exit 1; fi; \
+		if [ -z "$${SWIFT_VERIFY_BUILD_CMD:-}" ] || [ "$${SWIFT_VERIFY_BUILD_CMD}" = "$${SWIFT_BUILD_CMD:-}" ]; then \
+			"$(SWIFT_MK_BIN)" build-fresh record $(SWIFT_MK_FRESH_ARGS) \
+				&& mkdir -p "$(dir $(SWIFT_MK_FRESH_RECORD))" \
+				&& touch "$(SWIFT_MK_FRESH_RECORD)"; \
+		fi
 
 # SWIFT_MK_GENERATED=1 because generation ran in verify-build, whether chained
 # here by `verify` or as the previous CI step on the same checkout.

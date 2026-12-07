@@ -249,7 +249,7 @@ struct ToolchainSwiftPM: ParsableCommand {
     abstract: "Drive the swift package manager (build/test/run) through the engine.",
     subcommands: [
       SwiftPMBuild.self, SwiftPMTest.self, SwiftPMRun.self, SwiftPMBinPath.self,
-      SwiftPMClean.self,
+      SwiftPMCacheArgs.self, SwiftPMClean.self,
     ]
   )
 }
@@ -326,6 +326,21 @@ struct SwiftPMBinPath: ParsableCommand {
       throw ExitCode(1)
     }
     Output.log(path)
+  }
+}
+
+// MARK: - SwiftPMCacheArgs
+
+struct SwiftPMCacheArgs: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "cache-args",
+    abstract: "Print the engine's SwiftPM cache and compilation-cache flags, one per line.")
+  @OptionGroup var options: SwiftPMRequestOptions
+
+  func run() {
+    for argument in SwiftPM.cacheArguments(for: options.request()) {
+      Output.log(argument)
+    }
   }
 }
 

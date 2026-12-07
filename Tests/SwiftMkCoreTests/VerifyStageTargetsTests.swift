@@ -97,6 +97,44 @@ enum VerifyStageTargetsTests {
     }
   }
 
+  /// When SWIFT_VERIFY_BUILD_CMD is unset, verify-build runs SWIFT_BUILD_CMD directly
+  /// and records freshness so a subsequent `make build` with identical inputs is a no-op.
+  @Test
+  static func verifyBuildRecordsFreshnessWhenUsingDefaultBuildCommand() throws {
+    try withConsumer(generates: false) { consumer in
+      let result = consumer.runMake(target: "verify-build", useVerifyBuildCommand: false)
+      try #require(result.status == 0, "verify-build failed: \(result.stderr)")
+      let order = try consumer.order()
+
+      #expect(
+        order == [
+          "engine:signing-xcconfig",
+          "engine:build",
+          "build-cmd",
+          "engine:build-fresh",
+        ])
+      #expect(FileManager.default.fileExists(atPath: consumer.freshRecordFile.path))
+    }
+  }
+
+  @Test
+  static func verifyBuildRecordsFreshnessWhenVerifyCommandMatchesBuildCommand() throws {
+    try withConsumer(generates: false) { consumer in
+      let result = consumer.runMake(target: "verify-build", matchingVerifyBuildCommand: true)
+      try #require(result.status == 0, "verify-build failed: \(result.stderr)")
+      let order = try consumer.order()
+
+      #expect(
+        order == [
+          "engine:signing-xcconfig",
+          "engine:build",
+          "build-cmd",
+          "engine:build-fresh",
+        ])
+      #expect(FileManager.default.fileExists(atPath: consumer.freshRecordFile.path))
+    }
+  }
+
   private static func withConsumer(
     generates: Bool,
     _ body: (Consumer) throws -> Void
@@ -111,6 +149,7 @@ enum VerifyStageTargetsTests {
   private struct Consumer {
     let orderFile: URL
     let engineEnvironmentFile: URL
+    let freshRecordFile: URL
 
     private let directory: URL
     private let generateCommand: String
@@ -119,6 +158,7 @@ enum VerifyStageTargetsTests {
       self.directory = directory
       orderFile = directory.appendingPathComponent("order")
       engineEnvironmentFile = directory.appendingPathComponent("engine-environment")
+      freshRecordFile = directory.appendingPathComponent(".make/.build/last-success")
 
       if generates {
         generateCommand = "printf 'generate\\n' >> \(orderFile.path)"
@@ -138,7 +178,7 @@ enum VerifyStageTargetsTests {
         subcommand="${1:-}"
         printf 'engine:%s\\n' "${subcommand}" >> "${ORDER_FILE}"
         case "${subcommand}" in
-          signing-xcconfig)
+          signing-xcconfig|build-fresh)
             exit 0
             ;;
           build)
@@ -181,22 +221,36 @@ enum VerifyStageTargetsTests {
     /// expansion. The environment is replaced wholesale, so the engine's own
     /// exported verify commands from the outer `make test` cannot leak in, and
     /// MAKEFLAGS is cleared for the reason ReleaseBuildGenerateOrderTests records.
-    func runMake(target: String) -> Shell.Result {
-      Shell.run(
+    func runMake(
+      target: String,
+      useVerifyBuildCommand: Bool = true,
+      matchingVerifyBuildCommand: Bool = false
+    ) -> Shell.Result {
+      var environment: [String: String] = [
+        "ORDER_FILE": orderFile.path,
+        "ENGINE_ENVIRONMENT_FILE": engineEnvironmentFile.path,
+        "SWIFT_VERIFY_TEST_CMD": "printf 'test-cmd\\n' >> \(orderFile.path)",
+        "MAKEFLAGS": "",
+        "PATH": ProcessInfo.processInfo.environment["PATH", default: ""],
+      ]
+      if matchingVerifyBuildCommand {
+        let command = "printf 'build-cmd\\n' >> \(orderFile.path)"
+        environment["SWIFT_BUILD_CMD"] = command
+        environment["SWIFT_VERIFY_BUILD_CMD"] = command
+      } else if useVerifyBuildCommand {
+        environment["SWIFT_VERIFY_BUILD_CMD"] = "printf 'build-cmd\\n' >> \(orderFile.path)"
+      } else {
+        environment["SWIFT_VERIFY_BUILD_CMD"] = ""
+        environment["SWIFT_BUILD_CMD"] = "printf 'build-cmd\\n' >> \(orderFile.path)"
+      }
+      return Shell.run(
         "/usr/bin/make",
         [
           "-C", directory.path,
           target,
           "SWIFT_GENERATE_CMD=\(generateCommand)",
         ],
-        environment: [
-          "ORDER_FILE": orderFile.path,
-          "ENGINE_ENVIRONMENT_FILE": engineEnvironmentFile.path,
-          "SWIFT_VERIFY_BUILD_CMD": "printf 'build-cmd\\n' >> \(orderFile.path)",
-          "SWIFT_VERIFY_TEST_CMD": "printf 'test-cmd\\n' >> \(orderFile.path)",
-          "MAKEFLAGS": "",
-          "PATH": ProcessInfo.processInfo.environment["PATH", default: ""],
-        ])
+        environment: environment)
     }
 
     func order() throws -> [String] {

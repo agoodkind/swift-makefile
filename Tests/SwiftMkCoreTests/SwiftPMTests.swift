@@ -68,34 +68,23 @@ enum SwiftPMTests {
   @Test
   static func compileCacheFlagsAppendedWhenEnabled() {
     let priorEnabled = getenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED").map { String(cString: $0) }
+    let priorCxxEnabled = getenv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED").map { pointer in
+      String(cString: pointer)
+    }
     let priorPath = getenv("SWIFT_MK_SWIFTPM_CACHE_PATH").map { String(cString: $0) }
     let priorDiag = getenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS").map { String(cString: $0) }
     let priorArgs = getenv("SWIFT_MK_SWIFTPM_CACHE_ARGS").map { String(cString: $0) }
     setenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", "YES", 1)
+    setenv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", "NO", 1)
     setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", "/tmp/x", 1)
     unsetenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS")
     unsetenv("SWIFT_MK_SWIFTPM_CACHE_ARGS")
     defer {
-      if let value = priorEnabled {
-        setenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", value, 1)
-      } else {
-        unsetenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED")
-      }
-      if let value = priorPath {
-        setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", value, 1)
-      } else {
-        unsetenv("SWIFT_MK_SWIFTPM_CACHE_PATH")
-      }
-      if let value = priorDiag {
-        setenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", value, 1)
-      } else {
-        unsetenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS")
-      }
-      if let value = priorArgs {
-        setenv("SWIFT_MK_SWIFTPM_CACHE_ARGS", value, 1)
-      } else {
-        unsetenv("SWIFT_MK_SWIFTPM_CACHE_ARGS")
-      }
+      restoreEnv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", priorEnabled)
+      restoreEnv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", priorCxxEnabled)
+      restoreEnv("SWIFT_MK_SWIFTPM_CACHE_PATH", priorPath)
+      restoreEnv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", priorDiag)
+      restoreEnv("SWIFT_MK_SWIFTPM_CACHE_ARGS", priorArgs)
     }
     let args = SwiftPM.cacheArguments()
     let expected = [
@@ -103,11 +92,70 @@ enum SwiftPMTests {
       "-Xswiftc", "-cache-compile-job",
       "-Xswiftc", "-cas-path",
       "-Xswiftc", "/tmp/x",
+      "-Xswiftc", "-scanner-prefix-map-sdk",
+      "-Xswiftc", "/^sdk",
+      "-Xswiftc", "-scanner-prefix-map-toolchain",
+      "-Xswiftc", "/^toolchain",
       "--build-system", "native",
     ]
     let suffix = Array(args.suffix(expected.count))
     #expect(suffix == expected, "expected compile-cache flags at end of \(args)")
     #expect(!args.contains("-Rcache-compile-job"), "diagnostics flag must be absent when unset")
+    #expect(!args.contains("-Xcxx"), "C++ CAS flags must be absent when C++ cache is disabled")
+  }
+
+  @Test
+  static func cxxCompileCacheFlagsAndPrefixMapsAppendedWhenEnabled() {
+    let priorEnabled = getenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED").map { String(cString: $0) }
+    let priorCxxEnabled = getenv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED").map { pointer in
+      String(cString: pointer)
+    }
+    let priorPath = getenv("SWIFT_MK_SWIFTPM_CACHE_PATH").map { String(cString: $0) }
+    let priorDiag = getenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS").map { String(cString: $0) }
+    let priorArgs = getenv("SWIFT_MK_SWIFTPM_CACHE_ARGS").map { String(cString: $0) }
+    let priorMaps = getenv("SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS").map { String(cString: $0) }
+    setenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", "YES", 1)
+    setenv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", "YES", 1)
+    setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", "/tmp/x", 1)
+    setenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", "1", 1)
+    unsetenv("SWIFT_MK_SWIFTPM_CACHE_ARGS")
+    unsetenv("SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS")
+    defer {
+      restoreEnv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", priorEnabled)
+      restoreEnv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", priorCxxEnabled)
+      restoreEnv("SWIFT_MK_SWIFTPM_CACHE_PATH", priorPath)
+      restoreEnv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", priorDiag)
+      restoreEnv("SWIFT_MK_SWIFTPM_CACHE_ARGS", priorArgs)
+      restoreEnv("SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS", priorMaps)
+    }
+    let request = SwiftPM.Request(
+      packagePath: "/var/work/pkg",
+      environment: [
+        "SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS": "/var/work/pkg/sub=/^sub"
+      ])
+    let args = SwiftPM.cacheArguments(for: request)
+    #expect(args.contains("-fdepscan=inline"))
+    #expect(args.contains("-fdepscan-prefix-map-sdk=/^sdk"))
+    #expect(args.contains("-fdepscan-prefix-map-toolchain=/^toolchain"))
+    #expect(args.contains("-fcache-compile-job"))
+    #expect(args.contains("-fcas-path"))
+    #expect(args.contains("-Rcompile-job-cache"))
+
+    let customIndex = args.firstIndex(of: "-fdepscan-prefix-map=/var/work/pkg/sub=/^sub")
+    let rootIndex = args.firstIndex(of: "-fdepscan-prefix-map=/var/work/pkg=/^src")
+    #expect(customIndex != nil)
+    #expect(rootIndex != nil)
+    if let customIndex, let rootIndex {
+      #expect(customIndex < rootIndex, "custom subdirectory map must precede package root map")
+    }
+  }
+
+  private static func restoreEnv(_ key: String, _ value: String?) {
+    if let value {
+      setenv(key, value, 1)
+    } else {
+      unsetenv(key)
+    }
   }
 
   @Test
@@ -204,6 +252,38 @@ enum SwiftPMTests {
       }
     }
     #expect(SwiftPM.cacheArguments().contains("-Rcache-compile-job"))
+  }
+
+  @Test
+  static func cacheArgumentsHonorsRequestEnvironmentOverrides() {
+    let priorPath = getenv("SWIFT_MK_SWIFTPM_CACHE_PATH").map { String(cString: $0) }
+    let priorArgs = getenv("SWIFT_MK_SWIFTPM_CACHE_ARGS").map { String(cString: $0) }
+    setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", "/tmp/parent-cas", 1)
+    setenv("SWIFT_MK_SWIFTPM_CACHE_ARGS", "--scratch-path /tmp/parent", 1)
+    defer {
+      if let value = priorPath {
+        setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", value, 1)
+      } else {
+        unsetenv("SWIFT_MK_SWIFTPM_CACHE_PATH")
+      }
+      if let value = priorArgs {
+        setenv("SWIFT_MK_SWIFTPM_CACHE_ARGS", value, 1)
+      } else {
+        unsetenv("SWIFT_MK_SWIFTPM_CACHE_ARGS")
+      }
+    }
+    let request = SwiftPM.Request(
+      environment: [
+        "SWIFT_MK_SWIFTPM_CACHE_ARGS": "--scratch-path /tmp/override",
+        "SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED": "YES",
+        "SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED": "YES",
+        "SWIFT_MK_SWIFTPM_CACHE_PATH": "/tmp/override-cas",
+      ])
+    let args = SwiftPM.cacheArguments(for: request)
+    #expect(args.contains("/tmp/override"))
+    #expect(!args.contains("/tmp/parent"))
+    #expect(args.contains("/tmp/override-cas"))
+    #expect(!args.contains("/tmp/parent-cas"))
   }
 
   @Test
