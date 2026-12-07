@@ -61,8 +61,7 @@ public enum Toolchain {
   public static func installDependencies(_ generator: Generator) -> Int32 {
     switch generator {
     case .tuist:
-      Output.info("toolchain: tuist install")
-      return runTuistResolve(["install"])
+      return installTuistDependencies()
     case .xcodegen:
       Output.info("toolchain: xcodegen has no dependency install step")
       return 0
@@ -300,6 +299,7 @@ public enum Toolchain {
       args.append(contentsOf: ["-derivedDataPath", derivedDataPath])
     }
     args.append(contentsOf: sharedCacheArguments())
+    args.append(contentsOf: xcodeCompilationCacheArguments(for: request))
     args.append(contentsOf: request.extraArguments)
     args.append(contentsOf: settingArguments(request.extraSettings))
     args.append(contentsOf: resultBundleArguments(request, dir: resultBundleDirectory))

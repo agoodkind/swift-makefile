@@ -117,6 +117,24 @@ enum VerifyStageTargetsTests {
     }
   }
 
+  @Test
+  static func verifyBuildRecordsFreshnessWhenVerifyCommandMatchesBuildCommand() throws {
+    try withConsumer(generates: false) { consumer in
+      let result = consumer.runMake(target: "verify-build", matchingVerifyBuildCommand: true)
+      try #require(result.status == 0, "verify-build failed: \(result.stderr)")
+      let order = try consumer.order()
+
+      #expect(
+        order == [
+          "engine:signing-xcconfig",
+          "engine:build",
+          "build-cmd",
+          "engine:build-fresh",
+        ])
+      #expect(FileManager.default.fileExists(atPath: consumer.freshRecordFile.path))
+    }
+  }
+
   private static func withConsumer(
     generates: Bool,
     _ body: (Consumer) throws -> Void
@@ -203,7 +221,11 @@ enum VerifyStageTargetsTests {
     /// expansion. The environment is replaced wholesale, so the engine's own
     /// exported verify commands from the outer `make test` cannot leak in, and
     /// MAKEFLAGS is cleared for the reason ReleaseBuildGenerateOrderTests records.
-    func runMake(target: String, useVerifyBuildCommand: Bool = true) -> Shell.Result {
+    func runMake(
+      target: String,
+      useVerifyBuildCommand: Bool = true,
+      matchingVerifyBuildCommand: Bool = false
+    ) -> Shell.Result {
       var environment: [String: String] = [
         "ORDER_FILE": orderFile.path,
         "ENGINE_ENVIRONMENT_FILE": engineEnvironmentFile.path,
@@ -211,7 +233,11 @@ enum VerifyStageTargetsTests {
         "MAKEFLAGS": "",
         "PATH": ProcessInfo.processInfo.environment["PATH", default: ""],
       ]
-      if useVerifyBuildCommand {
+      if matchingVerifyBuildCommand {
+        let command = "printf 'build-cmd\\n' >> \(orderFile.path)"
+        environment["SWIFT_BUILD_CMD"] = command
+        environment["SWIFT_VERIFY_BUILD_CMD"] = command
+      } else if useVerifyBuildCommand {
         environment["SWIFT_VERIFY_BUILD_CMD"] = "printf 'build-cmd\\n' >> \(orderFile.path)"
       } else {
         environment["SWIFT_VERIFY_BUILD_CMD"] = ""

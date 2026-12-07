@@ -36,6 +36,101 @@ extension Toolchain {
   /// blocking a fresh download. The offending path precedes it on the same line.
   static let staleArtifactMarker = "already exists in file system"
 
+  static let tuistInstallStampRelativePath = "Tuist/.build/.swift-mk-tuist-install.sha"
+
+  static func installTuistDependencies(
+    in directory: String = FileManager.default.currentDirectoryPath,
+    tuistVersion: String? = nil
+  ) -> Int32 {
+    if Env.get("SWIFT_MK_TUIST_FORCE_INSTALL") != "1",
+      let expected = tuistInstallStamp(in: directory, tuistVersion: tuistVersion),
+      tuistBuildPopulated(in: directory),
+      readTuistInstallStamp(in: directory) == expected
+    {
+      Output.info("toolchain: tuist install up to date")
+      return 0
+    }
+    Output.info("toolchain: tuist install")
+    let status = runTuistResolve(["install"])
+    if status == 0, let stamp = tuistInstallStamp(in: directory, tuistVersion: tuistVersion) {
+      writeTuistInstallStamp(stamp, in: directory)
+    }
+    return status
+  }
+
+  static func tuistInstallStamp(
+    in directory: String,
+    tuistVersion: String? = nil
+  ) -> String? {
+    let manifestURL = URL(fileURLWithPath: directory).appendingPathComponent("Tuist/Package.swift")
+    let resolvedURL = URL(fileURLWithPath: directory).appendingPathComponent(
+      "Tuist/Package.resolved")
+    let manager = FileManager.default
+    guard manager.fileExists(atPath: manifestURL.path),
+      manager.fileExists(atPath: resolvedURL.path)
+    else {
+      return nil
+    }
+    let version = tuistVersion ?? probedTuistVersion()
+    guard !version.isEmpty else {
+      return nil
+    }
+    let manifestHash = GateProof.fnv1aHexOfFile(at: manifestURL)
+    let resolvedHash = GateProof.fnv1aHexOfFile(at: resolvedURL)
+    return "manifest=\(manifestHash)\nresolved=\(resolvedHash)\ntuist=\(version)\n"
+  }
+
+  static func tuistBuildPopulated(in directory: String) -> Bool {
+    let buildPath = (directory as NSString).appendingPathComponent("Tuist/.build")
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: buildPath) else {
+      return false
+    }
+    return entries.contains { entry in entry != ".swift-mk-tuist-install.sha" }
+  }
+
+  private static func readTuistInstallStamp(in directory: String) -> String? {
+    let stampPath = (directory as NSString).appendingPathComponent(tuistInstallStampRelativePath)
+    return try? String(contentsOfFile: stampPath, encoding: .utf8)
+  }
+
+  private static func writeTuistInstallStamp(_ stamp: String, in directory: String) {
+    let stampURL = URL(fileURLWithPath: directory).appendingPathComponent(
+      tuistInstallStampRelativePath)
+    let parent = stampURL.deletingLastPathComponent()
+    guard FileManager.default.fileExists(atPath: parent.path) else {
+      return
+    }
+    do {
+      try stamp.write(to: stampURL, atomically: true, encoding: .utf8)
+    } catch {
+      Output.debug("toolchain: could not write tuist install stamp: \(error)")
+    }
+  }
+
+  private static func probedTuistVersion() -> String {
+    let result = Shell.run("tuist", ["version"])
+    guard result.status == 0 else {
+      return ""
+    }
+    return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Inject `SWIFT_MK_XCODEBUILD_ARGS` unless the request already configures
+  /// `COMPILATION_CACHE_ENABLE_CACHING`, so every `toolchain build` / `test`
+  /// caller inherits Xcode CAS and prefix mapping without duplicating flags.
+  static func xcodeCompilationCacheArguments(for request: Request) -> [String] {
+    let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
+    let alreadyConfigured =
+      request.extraSettings.keys.contains { key in key.uppercased() == cacheSettingKey }
+      || request.extraArguments.contains { token in
+        token.uppercased().hasPrefix(cacheSettingKey + "=")
+      }
+    if alreadyConfigured {
+      return []
+    }
+    return Env.words(Env.get("SWIFT_MK_XCODEBUILD_ARGS"))
+  }
+
   /// Run a `tuist` dependency-resolution command, isolating and self-healing the
   /// SwiftPM cache on the pool. Off the pool, or when no per-slot cache is
   /// configured, this runs `tuist <arguments>` exactly as before.
