@@ -255,6 +255,38 @@ enum SwiftPMTests {
   }
 
   @Test
+  static func cacheArgumentsHonorsRequestEnvironmentOverrides() {
+    let priorPath = getenv("SWIFT_MK_SWIFTPM_CACHE_PATH").map { String(cString: $0) }
+    let priorArgs = getenv("SWIFT_MK_SWIFTPM_CACHE_ARGS").map { String(cString: $0) }
+    setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", "/tmp/parent-cas", 1)
+    setenv("SWIFT_MK_SWIFTPM_CACHE_ARGS", "--scratch-path /tmp/parent", 1)
+    defer {
+      if let value = priorPath {
+        setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", value, 1)
+      } else {
+        unsetenv("SWIFT_MK_SWIFTPM_CACHE_PATH")
+      }
+      if let value = priorArgs {
+        setenv("SWIFT_MK_SWIFTPM_CACHE_ARGS", value, 1)
+      } else {
+        unsetenv("SWIFT_MK_SWIFTPM_CACHE_ARGS")
+      }
+    }
+    let request = SwiftPM.Request(
+      environment: [
+        "SWIFT_MK_SWIFTPM_CACHE_ARGS": "--scratch-path /tmp/override",
+        "SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED": "YES",
+        "SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED": "YES",
+        "SWIFT_MK_SWIFTPM_CACHE_PATH": "/tmp/override-cas",
+      ])
+    let args = SwiftPM.cacheArguments(for: request)
+    #expect(args.contains("/tmp/override"))
+    #expect(!args.contains("/tmp/parent"))
+    #expect(args.contains("/tmp/override-cas"))
+    #expect(!args.contains("/tmp/parent-cas"))
+  }
+
+  @Test
   static func executablePathJoinsBinPathAndProduct() {
     #expect(
       SwiftPM.executablePath(binPath: "/x/.build/debug", product: "Tool") == "/x/.build/debug/Tool")

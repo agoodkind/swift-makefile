@@ -408,15 +408,20 @@ extension Toolchain {
   /// With honorDisableToken false, disable tokens select the default cache path.
   /// This function does not create the directory.
   static func resolvedSharedCachePath(
-    _ envName: String, defaultSubdirectory: String, honorDisableToken: Bool = true
+    _ envName: String,
+    defaultSubdirectory: String,
+    honorDisableToken: Bool = true,
+    environment: [String: String] = [:]
   ) -> String? {
-    let raw = Env.get(envName).trimmingCharacters(in: .whitespacesAndNewlines)
+    let raw = (environment[envName] ?? Env.get(envName))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
     let isDisableToken = sharedCacheDisableTokens.contains(raw.lowercased())
     if isDisableToken, honorDisableToken {
       return nil
     }
     if raw.isEmpty || isDisableToken {
-      return defaultSharedCacheRoot().appendingPathComponent(defaultSubdirectory).path
+      return defaultSharedCacheRoot(environment: environment)
+        .appendingPathComponent(defaultSubdirectory).path
     }
     return raw
   }
@@ -460,10 +465,10 @@ extension Toolchain {
     return enumerator.nextObject() != nil
   }
 
-  private static func defaultSharedCacheRoot() -> URL {
+  private static func defaultSharedCacheRoot(environment: [String: String] = [:]) -> URL {
     // The cache plan also reads $HOME. The account home is the fallback when HOME
     // is unset.
-    let home = Env.get("HOME")
+    let home = environment["HOME"] ?? Env.get("HOME")
     let base =
       home.isEmpty
       ? FileManager.default.homeDirectoryForCurrentUser

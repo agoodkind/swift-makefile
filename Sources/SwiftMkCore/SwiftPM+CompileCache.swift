@@ -12,10 +12,11 @@ import Foundation
 
 extension SwiftPM {
   public static func cacheArguments(for request: Request? = nil) -> [String] {
-    var args = Env.words(Env.get("SWIFT_MK_SWIFTPM_CACHE_ARGS"))
+    let environment = request?.environment ?? [:]
+    var args = Env.words(environmentValue("SWIFT_MK_SWIFTPM_CACHE_ARGS", in: environment))
     let compileFlags = compileCacheArguments(
       packagePath: request?.packagePath,
-      environment: request?.environment ?? [:])
+      environment: environment)
     args.append(contentsOf: compileFlags)
     if !compileFlags.isEmpty {
       args.append(contentsOf: ["--build-system", "native"])
@@ -37,7 +38,8 @@ extension SwiftPM {
       let path = Toolchain.resolvedSharedCachePath(
         "SWIFT_MK_SWIFTPM_CACHE_PATH",
         defaultSubdirectory: "SwiftPMCompilationCache",
-        honorDisableToken: false)
+        honorDisableToken: false,
+        environment: environment)
     else {
       return []
     }
