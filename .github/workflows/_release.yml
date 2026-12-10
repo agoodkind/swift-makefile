@@ -1,5 +1,5 @@
-# Reusable Swift release pipeline: meta -> build (+SBOM) -> notarize/staple
-# (+attestations) -> publish. The make layer owns all build and publish logic
+# Reusable Swift release pipeline: meta -> build (+SBOM, notarize/staple,
+# attestations) -> publish. The make layer owns all build and publish logic
 # (release-meta / release-build / release-publish in swift-release.mk); this
 # workflow only orchestrates. Production signing and notarization silently no-op
 # when Apple secrets are absent. Ephemeral runs require the complete signing set.
@@ -38,7 +38,7 @@ on:
         default: "*.dmg"
       # Self-hosted macOS pool routing, shared with _ci.yml through the reusable
       # _plan-runners.yml. When the broker reports capacity the macOS jobs (build,
-      # notarize) run on local-pool-label; otherwise they fall back to inputs.runner.
+      # post-publish) run on local-pool-label; otherwise they fall back to inputs.runner.
       # When the broker cannot serve, plan-runners routes to hosted before any job
       # starts; a mid-run pool outage strands the job and the pool-watchdog cancels
       # it, so a cancelled release is re-run manually rather than automatically.
@@ -220,7 +220,7 @@ jobs:
   # Decide pool-or-hosted for the macOS jobs, reusing the same capacity check the
   # CI gates use, so release is infra-agnostic. This runs the plan-runner action
   # as a normal job, so the check reads `Release / swift / Route` with no reusable
-  # workflow tail. The job id stays `plan-runners` so build and notarize keep
+  # workflow tail. The job id stays `plan-runners` so build and post-publish keep
   # their needs and their `build_label` output reference. The engine uses the
   # local action after checkout; consumers fetch it via @main.
   plan-runners:
@@ -373,9 +373,13 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     env:
       HAS_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' }}
       HAS_PROFILE: ${{ secrets.APPLE_DEVELOPER_ID_PROFILE_BASE64 != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -710,27 +714,63 @@ jobs:
           output-file: ${{ inputs.dist-dir }}/sbom-${{ needs.meta.outputs.tag }}.spdx.json
           upload-artifact: false
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-dist-${{ needs.meta.outputs.tag }}
-          path: ${{ inputs.dist-dir }}/*
-          if-no-files-found: error
+      # Expand the notarize pattern into an explicit newline-separated file list
+      # once; the notarize and attest steps all consume the same list.
+      - name: Resolve release artifacts
+        id: artifacts
+        shell: bash
+        env:
+          DIST_DIR: ${{ inputs.dist-dir }}
+          NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
+        run: |
+          set -euo pipefail
 
-  notarize:
-    name: Notarize
-    needs: [meta, build, plan-runners]
-    runs-on: ${{ needs.plan-runners.outputs.build_label }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-      artifact-metadata: write
-    env:
-      HAS_NOTARY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 != '' }}
-    steps:
+          cd "${DIST_DIR}"
+          {
+            echo "list<<ARTIFACTS_EOF"
+            # shellcheck disable=SC2086
+            for artifact in ${NOTARIZE_PATTERN}; do
+              if [[ -e "${artifact}" ]]; then
+                printf '%s/%s\n' "${DIST_DIR}" "${artifact}"
+              fi
+            done
+            echo "ARTIFACTS_EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      # Notarize and staple on the same macOS runner using the verified swift-mk
+      # binary that setup-build-env already provisioned, avoiding a second macOS
+      # runner slot, artifact round-trip, and standalone engine build.
+      - name: Notarize and staple
+        if: ${{ (inputs.ephemeral || inputs.notarize) && env.HAS_NOTARY == 'true' }}
+        shell: bash
+        env:
+          ARTIFACT_PATH: ${{ steps.artifacts.outputs.list }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${SWIFT_MK_BIN:-}" || ! -x "${SWIFT_MK_BIN}" ]]; then
+            echo "notarize: SWIFT_MK_BIN is not an executable engine; setup-build-env did not run" >&2
+            exit 1
+          fi
+
+          artifacts=()
+          while IFS= read -r artifact; do
+            if [[ -n "${artifact}" ]]; then
+              artifacts+=("${artifact}")
+            fi
+          done <<< "${ARTIFACT_PATH}"
+          if ((${#artifacts[@]} == 0)); then
+            echo "notarize: no artifacts matched the notarize pattern" >&2
+            exit 1
+          fi
+
+          "${SWIFT_MK_BIN}" notarize "${artifacts[@]}"
+
       # Use the checksum script from the swift-makefile revision that runs this
-      # workflow. The source job checks out the same revision.
+      # workflow. Checked out after release-build so the build sees a clean tree.
       - name: Check out the swift-makefile engine
         uses: actions/checkout@v7
         with:
@@ -739,39 +779,9 @@ jobs:
           path: .swift-makefile
           fetch-depth: 1
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-dist-${{ needs.meta.outputs.tag }}
-          path: ${{ inputs.dist-dir }}
-
-      # Expand the notarize pattern into an explicit newline-separated file list
-      # once; the notarize and attest steps all consume the same list.
-      - name: Resolve release artifacts
-        id: artifacts
-        run: |
-          cd "${{ inputs.dist-dir }}"
-          {
-            echo "list<<ARTIFACTS_EOF"
-            for f in ${{ inputs.notarize-pattern }}; do
-              if [ -e "$f" ]; then echo "${{ inputs.dist-dir }}/$f"; fi
-            done
-            echo "ARTIFACTS_EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Notarize and staple
-        if: ${{ (inputs.ephemeral || inputs.notarize) && env.HAS_NOTARY == 'true' }}
-        uses: agoodkind/swift-makefile/.github/actions/notarize-staple@main
-        with:
-          artifact-path: ${{ steps.artifacts.outputs.list }}
-          notary-key-base64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-
       # Stapling writes the notarization ticket into each file and changes its
-      # SHA-256 digest.
-      # This step rewrites checksums.txt from the final file bytes after the last
-      # step that changes an asset. It runs on every release.
-      # The digests do not change when Notarize does not staple any files.
+      # SHA-256 digest. This step rewrites checksums.txt from the final file bytes
+      # after the last step that changes an asset. It runs on every release.
       - name: Refresh release checksums
         shell: bash
         env:
@@ -800,7 +810,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [meta, build, notarize]
+    needs: [meta, build]
     if: ${{ !inputs.ephemeral }}
     runs-on: ${{ inputs.publish-runner }}
     permissions:

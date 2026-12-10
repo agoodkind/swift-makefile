@@ -191,24 +191,30 @@ def require_engine_checkout(steps, label)
     require_value(checkout.dig("with", "path"), ".swift-makefile", "#{label} engine path")
 end
 
-# Notarize refreshes checksums.txt after stapling and before uploading the
-# stapled artifact. Publish verifies checksums.txt after downloading that
-# artifact and before creating the release.
+# Build notarizes, staples, and refreshes checksums.txt on the same macOS
+# runner before uploading the stapled artifact. Publish verifies checksums.txt
+# after downloading that artifact and before creating the release.
 checksum_script = ".swift-makefile/scripts/release-checksums.sh"
-notarize_job = workflow.dig("jobs", "notarize")
-notarize_steps = notarize_job.fetch("steps")
-require_engine_checkout(notarize_steps, "notarize")
-staple_index = step_index(notarize_steps, "Notarize and staple", "notarize")
-refresh_index = step_index(notarize_steps, "Refresh release checksums", "notarize")
-stapled_upload_index = notarize_steps.index do |step|
+require_value(workflow.dig("jobs", "notarize"), nil, "separate notarize job")
+build_steps = build_job.fetch("steps")
+require_engine_checkout(build_steps, "build")
+release_build_index = step_index(build_steps, "Build release artifacts", "build")
+build_engine_checkout_index = step_index(build_steps, "Check out the swift-makefile engine", "build")
+abort "release workflow contract: build engine checkout runs before release-build" unless
+  release_build_index < build_engine_checkout_index
+staple_index = step_index(build_steps, "Notarize and staple", "build")
+refresh_index = step_index(build_steps, "Refresh release checksums", "build")
+stapled_upload_index = build_steps.index do |step|
     step["uses"] == "actions/upload-artifact@v7" &&
         step.dig("with", "name") == "release-dist-stapled-${{ needs.meta.outputs.tag }}"
 end
 abort "release workflow contract: stapled artifact upload is missing" if stapled_upload_index.nil?
+abort "release workflow contract: notarization runs before release-build" unless
+  release_build_index < staple_index
 abort "release workflow contract: checksum refresh runs before stapling" unless staple_index < refresh_index
 abort "release workflow contract: checksum refresh runs after the stapled upload" unless
   refresh_index < stapled_upload_index
-refresh_step = notarize_steps[refresh_index]
+refresh_step = build_steps[refresh_index]
 require_value(refresh_step["if"], nil, "checksum refresh gate")
 require_value(
     refresh_step.fetch("run"),
@@ -217,7 +223,7 @@ require_value(
 )
 require_value(refresh_step.dig("env", "DIST_DIR"), "${{ inputs.dist-dir }}", "checksum refresh dist folder")
 
-require_value(publish_job.fetch("needs"), ["meta", "build", "notarize"], "publish needs")
+require_value(publish_job.fetch("needs"), ["meta", "build"], "publish needs")
 publish_steps = publish_job.fetch("steps")
 require_engine_checkout(publish_steps, "publish")
 publish_source_checkout_index = publish_steps.index(publish_checkout)
