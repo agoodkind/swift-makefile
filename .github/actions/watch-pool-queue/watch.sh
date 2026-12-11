@@ -4,6 +4,9 @@ set -euo pipefail
 # Cancels the active workflow run when any job targeting POOL_LABEL stays queued
 # longer than TIMEOUT_SECONDS without a self-hosted runner claiming it.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
+readonly SUMMARY_FILTER="${SCRIPT_DIR}/pool-job-summary.jq"
 readonly POOL_LABEL="${POOL_LABEL:?POOL_LABEL is required}"
 readonly TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-180}"
 readonly POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-15}"
@@ -36,22 +39,7 @@ parse_iso8601_epoch() {
 fetch_pool_job_summary() {
     gh api --paginate --slurp \
         "repos/${REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-        | jq -r --arg pool_label "${POOL_LABEL}" '
-            [
-                .[].jobs[]
-                | select(any(.labels[]?; ascii_downcase == ($pool_label | ascii_downcase)))
-            ]
-            | {
-                total: length,
-                queued: ([.[] | select(.status == "queued")] | length),
-                oldest_queued: (
-                    [.[] | select(.status == "queued") | .created_at]
-                    | sort
-                    | first // ""
-                )
-            }
-            | "\(.total)\t\(.queued)\t\(.oldest_queued)"
-        '
+        | jq -r --arg pool_label "${POOL_LABEL}" -f "${SUMMARY_FILTER}"
 }
 
 main() {

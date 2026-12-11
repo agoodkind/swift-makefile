@@ -741,6 +741,16 @@ jobs:
           output-file: ${{ inputs.dist-dir }}/sbom-${{ needs.meta.outputs.tag }}.spdx.json
           upload-artifact: false
 
+      # Use the release helper scripts from the swift-makefile revision that runs
+      # this workflow. Checked out after release-build so the build sees a clean tree.
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
+
       # Expand the notarize pattern into an explicit newline-separated file list
       # once; the notarize and attest steps all consume the same list.
       - name: Resolve release artifacts
@@ -749,20 +759,7 @@ jobs:
         env:
           DIST_DIR: ${{ inputs.dist-dir }}
           NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
-        run: |
-          set -euo pipefail
-
-          cd "${DIST_DIR}"
-          {
-            echo "list<<ARTIFACTS_EOF"
-            # shellcheck disable=SC2086
-            for artifact in ${NOTARIZE_PATTERN}; do
-              if [[ -e "${artifact}" ]]; then
-                printf '%s/%s\n' "${DIST_DIR}" "${artifact}"
-              fi
-            done
-            echo "ARTIFACTS_EOF"
-          } >> "${GITHUB_OUTPUT}"
+        run: bash .swift-makefile/scripts/resolve-release-artifacts.sh
 
       # Notarize and staple on the same macOS runner using the verified swift-mk
       # binary that setup-build-env already provisioned, avoiding a second macOS
@@ -775,36 +772,7 @@ jobs:
           APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-
-          if [[ -z "${SWIFT_MK_BIN:-}" || ! -x "${SWIFT_MK_BIN}" ]]; then
-            echo "notarize: SWIFT_MK_BIN is not an executable engine; setup-build-env did not run" >&2
-            exit 1
-          fi
-
-          artifacts=()
-          while IFS= read -r artifact; do
-            if [[ -n "${artifact}" ]]; then
-              artifacts+=("${artifact}")
-            fi
-          done <<< "${ARTIFACT_PATH}"
-          if ((${#artifacts[@]} == 0)); then
-            echo "notarize: no artifacts matched the notarize pattern" >&2
-            exit 1
-          fi
-
-          "${SWIFT_MK_BIN}" notarize "${artifacts[@]}"
-
-      # Use the checksum script from the swift-makefile revision that runs this
-      # workflow. Checked out after release-build so the build sees a clean tree.
-      - name: Check out the swift-makefile engine
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .swift-makefile
-          fetch-depth: 1
+        run: bash .swift-makefile/scripts/notarize-release-artifacts.sh
 
       # Stapling writes the notarization ticket into each file and changes its
       # SHA-256 digest. This step rewrites checksums.txt from the final file bytes

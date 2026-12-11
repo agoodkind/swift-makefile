@@ -26,14 +26,7 @@ runs:
     - name: Check preinstalled swift-mk
       id: existing
       shell: bash
-      run: |
-        set -euo pipefail
-
-        if [[ -n "${SWIFT_MK_BIN:-}" && -x "${SWIFT_MK_BIN}" ]]; then
-            echo "bin=${SWIFT_MK_BIN}" >> "${GITHUB_OUTPUT}"
-        else
-            echo "bin=" >> "${GITHUB_OUTPUT}"
-        fi
+      run: bash "${GITHUB_ACTION_PATH}/check-preinstalled.sh"
 
     - uses: actions/checkout@v7
       if: steps.existing.outputs.bin == ''
@@ -47,9 +40,7 @@ runs:
       id: engine
       if: steps.existing.outputs.bin == ''
       shell: bash
-      run: |
-        set -euo pipefail
-        echo "rev=$(git -C .swift-mk-notarize-src rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+      run: bash "${GITHUB_ACTION_PATH}/resolve-engine-rev.sh"
 
     - uses: actions/cache@v5
       if: steps.existing.outputs.bin == ''
@@ -62,38 +53,7 @@ runs:
       shell: bash
       env:
         ENGINE_REV: ${{ steps.engine.outputs.rev }}
-      run: |
-        set -euo pipefail
-
-        bin="${PWD}/.swift-mk-notarize-bin/swift-mk"
-        build_script="${PWD}/.swift-mk-notarize-src/scripts/swift-mk-build.sh"
-
-        if [[ -x "${bin}" ]]; then
-            if [[ -f "${bin}.release-tag" ]]; then
-                if SWIFT_MK_BIN="${bin}" bash "${build_script}" verify-release-bin; then
-                    exit 0
-                fi
-            else
-                xattr -c "${bin}" 2>/dev/null || true
-                codesign --force --sign - "${bin}" >/dev/null 2>&1 || true
-                probe_rc=0
-                "${bin}" --help >/dev/null 2>&1 || probe_rc=$?
-                if [[ "${probe_rc}" -eq 0 ]]; then
-                    exit 0
-                fi
-            fi
-            echo "notarize-staple: cached swift-mk failed to launch; reinstalling" >&2
-            rm -rf .swift-mk-notarize-bin
-        fi
-
-        if SWIFT_MK_BIN="${bin}" bash "${build_script}" install-ci-release "${ENGINE_REV}"; then
-            exit 0
-        fi
-
-        echo "notarize-staple: prebuilt engine unavailable for ${ENGINE_REV}; building from source" >&2
-        SWIFT_MK_BUILD_REPO="${PWD}/.swift-mk-notarize-src" \
-            SWIFT_MK_BIN="${bin}" \
-            bash "${build_script}" resolve
+      run: bash "${GITHUB_ACTION_PATH}/install-or-build.sh"
 
     - name: Notarize and staple
       shell: bash
@@ -103,18 +63,4 @@ runs:
         APPLE_NOTARY_KEY_ID: ${{ inputs.notary-key-id }}
         APPLE_NOTARY_ISSUER_ID: ${{ inputs.notary-issuer-id }}
         RESOLVED_BIN: ${{ steps.existing.outputs.bin }}
-      run: |
-        set -euo pipefail
-
-        bin="${RESOLVED_BIN:-${PWD}/.swift-mk-notarize-bin/swift-mk}"
-        if [[ ! -x "${bin}" ]]; then
-            echo "notarize-staple: swift-mk binary is not executable at ${bin}" >&2
-            exit 1
-        fi
-        if [[ -z "${ARTIFACT_PATH// /}" ]]; then
-            echo "notarize-staple: no artifacts to notarize" >&2
-            exit 1
-        fi
-
-        # shellcheck disable=SC2086
-        "${bin}" notarize $ARTIFACT_PATH
+      run: bash "${GITHUB_ACTION_PATH}/notarize.sh"
