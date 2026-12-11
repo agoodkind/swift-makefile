@@ -148,8 +148,12 @@ public enum Build {
     _ command: String,
     flags: [String]? = nil
   ) -> String {
+    let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
     let resolvedFlags =
-      flags ?? SwiftPM.compileCacheArguments(packagePath: packagePathOption(in: command))
+      flags
+      ?? SwiftPM.compileCacheArguments(
+        packagePath: packagePathOption(in: command),
+        buildSystem: SwiftPM.buildSystemOption(in: words))
     guard !resolvedFlags.isEmpty else {
       return command
     }

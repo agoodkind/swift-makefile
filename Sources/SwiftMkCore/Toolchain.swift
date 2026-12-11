@@ -426,6 +426,18 @@ extension Toolchain {
     return raw
   }
 
+  /// Returns `SWIFT_MK_CAS_REMOTE_SERVICE_PATH` when set to an existing path.
+  static func resolvedRemoteCASServicePath(environment: [String: String] = [:]) -> String? {
+    let raw =
+      (environment["SWIFT_MK_CAS_REMOTE_SERVICE_PATH"]
+      ?? Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH"))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty, !sharedCacheDisableTokens.contains(raw.lowercased()) else {
+      return nil
+    }
+    return FileManager.default.fileExists(atPath: raw) ? raw : nil
+  }
+
   static func poolLocalCachePath(_ subdirectory: String) -> String {
     let explicitRoot = Env.get("SWIFT_MK_POOL_LOCAL_CACHE")
       .trimmingCharacters(in: .whitespacesAndNewlines)

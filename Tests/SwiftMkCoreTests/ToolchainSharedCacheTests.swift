@@ -96,11 +96,16 @@ enum ToolchainSharedCacheTests {
   static func xcodebuildInjectsCompilationCacheArgsUnlessExplicitlySet() {
     TestGlobalLock.withLock {
       let prior = currentEnv("SWIFT_MK_XCODEBUILD_ARGS")
+      let priorRemoteCAS = currentEnv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH")
       setenv(
         "SWIFT_MK_XCODEBUILD_ARGS",
         "COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_PREFIX_MAPPING=YES",
         1)
-      defer { setOrUnset("SWIFT_MK_XCODEBUILD_ARGS", prior) }
+      unsetenv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH")
+      defer {
+        setOrUnset("SWIFT_MK_XCODEBUILD_ARGS", prior)
+        setOrUnset("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", priorRemoteCAS)
+      }
 
       let plain = Toolchain.Request(
         generator: .xcodegen,
@@ -118,6 +123,61 @@ enum ToolchainSharedCacheTests {
       let preserved = Toolchain.xcodebuildArguments(disabled, actions: ["build"])
       #expect(preserved.contains("COMPILATION_CACHE_ENABLE_CACHING=NO"))
       #expect(!preserved.contains("COMPILATION_CACHE_ENABLE_CACHING=YES"))
+    }
+  }
+
+  @Test
+  static func xcodebuildInjectsRemoteCASSettingsWhenServicePathExists() throws {
+    try withTemporaryDirectory { directory in
+      let socketFile = directory.appendingPathComponent("cas.sock")
+      try Data().write(to: socketFile)
+      let missingSocket = directory.appendingPathComponent("missing.sock").path
+
+      TestGlobalLock.withLock {
+        let priorArgs = currentEnv("SWIFT_MK_XCODEBUILD_ARGS")
+        let priorRemote = currentEnv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH")
+        unsetenv("SWIFT_MK_XCODEBUILD_ARGS")
+        defer {
+          setOrUnset("SWIFT_MK_XCODEBUILD_ARGS", priorArgs)
+          setOrUnset("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", priorRemote)
+        }
+
+        let plain = Toolchain.Request(
+          generator: .xcodegen,
+          scheme: "Helper",
+          project: "App.xcodeproj")
+
+        setenv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", socketFile.path, 1)
+        let args = Toolchain.xcodebuildArguments(plain, actions: ["build"])
+        #expect(args.contains("COMPILATION_CACHE_ENABLE_CACHING=YES"))
+        #expect(args.contains("COMPILATION_CACHE_ENABLE_PLUGIN=YES"))
+        #expect(args.contains("COMPILATION_CACHE_REMOTE_SERVICE_PATH=\(socketFile.path)"))
+
+        let alreadyEnabled = Toolchain.Request(
+          generator: .xcodegen,
+          scheme: "Helper",
+          project: "App.xcodeproj",
+          extraArguments: ["COMPILATION_CACHE_ENABLE_CACHING=YES"])
+        let enabledArgs = Toolchain.xcodebuildArguments(alreadyEnabled, actions: ["build"])
+        let cachingCount = enabledArgs.filter { $0 == "COMPILATION_CACHE_ENABLE_CACHING=YES" }.count
+        #expect(cachingCount == 1)
+        #expect(enabledArgs.contains("COMPILATION_CACHE_ENABLE_PLUGIN=YES"))
+        #expect(enabledArgs.contains("COMPILATION_CACHE_REMOTE_SERVICE_PATH=\(socketFile.path)"))
+
+        let disabled = Toolchain.Request(
+          generator: .xcodegen,
+          scheme: "Helper",
+          project: "App.xcodeproj",
+          extraArguments: ["COMPILATION_CACHE_ENABLE_CACHING=NO"])
+        let disabledArgs = Toolchain.xcodebuildArguments(disabled, actions: ["build"])
+        #expect(!disabledArgs.contains("COMPILATION_CACHE_ENABLE_PLUGIN=YES"))
+        #expect(!disabledArgs.contains("COMPILATION_CACHE_REMOTE_SERVICE_PATH=\(socketFile.path)"))
+
+        setenv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", missingSocket, 1)
+        let missingArgs = Toolchain.xcodebuildArguments(plain, actions: ["build"])
+        #expect(!missingArgs.contains("COMPILATION_CACHE_ENABLE_PLUGIN=YES"))
+        #expect(!missingArgs.contains("COMPILATION_CACHE_REMOTE_SERVICE_PATH=\(missingSocket)"))
+      }
     }
   }
 

@@ -137,6 +137,16 @@ inputs:
     description: Commit the published check runs attach to.
     required: false
     default: ""
+  local-pool-capacity-url:
+    description: >-
+      Pool capacity endpoint used to derive the remote CAS broker origin on
+      hosted runners.
+    required: false
+    default: ""
+  capacity-token:
+    description: Bearer token for authenticating against the remote CAS broker.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -203,6 +213,8 @@ runs:
         cache-version: ${{ inputs.cache-version }}
         extra-cache-paths: ${{ inputs.extra-cache-paths }}
         gate: ${{ inputs.gate }}
+        local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
+        capacity-token: ${{ inputs.capacity-token }}
 
     - name: Setup Swift build env
       if: ${{ inputs.run != 'false' && (inputs.gate != 'extra-targets' || steps.resolve.outputs.count != '0') && github.repository != 'agoodkind/swift-makefile' }}
@@ -215,6 +227,8 @@ runs:
         cache-version: ${{ inputs.cache-version }}
         extra-cache-paths: ${{ inputs.extra-cache-paths }}
         gate: ${{ inputs.gate }}
+        local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
+        capacity-token: ${{ inputs.capacity-token }}
 
     - name: Validate signing inputs
       if: ${{ inputs.run != 'false' && (inputs.gate != 'extra-targets' || steps.resolve.outputs.count != '0') && (inputs.import-signing-cert == 'true' || inputs.install-provisioning-profile == 'true') }}

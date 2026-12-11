@@ -47,6 +47,16 @@ inputs:
       only the compiling gates (build, test, lint-deadcode) restore and save it.
     required: false
     default: ""
+  local-pool-capacity-url:
+    description: >-
+      Pool capacity endpoint used to derive the remote CAS broker origin on
+      hosted runners.
+    required: false
+    default: ""
+  capacity-token:
+    description: Bearer token for authenticating against the remote CAS broker.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -186,6 +196,15 @@ runs:
             printf 'SWIFT_MK_SPM_CACHE=%s\n' "${spm_cache}"
             printf 'SWIFT_MK_TUIST_SPM_CACHE=%s\n' "${tuist_spm_cache}"
         } >> "${GITHUB_ENV}"
+
+    - name: Start remote CAS proxy
+      shell: bash
+      env:
+        CACHE_PROFILE: ${{ inputs.cache-profile }}
+        LOCAL_POOL_CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
+        CAPACITY_TOKEN: ${{ inputs.capacity-token }}
+        IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
+      run: bash "${GITHUB_ACTION_PATH}/start-cas-proxy.sh"
 
     # The cache plan (keys plus the cacheable path list) lives in the swift-mk
     # engine (`swift-mk cache plan`), so CI and local share one cache model. The
