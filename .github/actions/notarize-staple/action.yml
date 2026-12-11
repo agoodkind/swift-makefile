@@ -1,3 +1,15 @@
+# Composite GitHub Action that notarizes and staples macOS release artifacts
+# through `swift-mk notarize`.
+#
+# Flow:
+#   1. check-preinstalled.sh checks whether SWIFT_MK_BIN is already available.
+#   2. When SWIFT_MK_BIN is absent, the action checks out `swift-makefile`,
+#      resolves its HEAD SHA via resolve-engine-rev.sh, restores any cached
+#      engine binary, and runs install-or-build.sh (prebuilt DMG first, source
+#      build fallback).
+#   3. notarize.sh submits the artifacts in artifact-path to Apple notarization
+#      and staples the resulting tickets.
+
 name: Notarize and staple
 description: >-
   Notarize and staple artifacts through `swift-mk notarize`, the one canonical

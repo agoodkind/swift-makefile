@@ -1,3 +1,15 @@
+# Composite GitHub Action that watches a self-hosted macOS pool job from an
+# Ubuntu runner and cancels the workflow run if the pool job stays queued past
+# timeout-seconds.
+#
+# Callers:
+#   .github/workflows/_ci.yml      (watch-verify-queue, watch-extra-targets-queue)
+#   .github/workflows/_release.yml (watch-build-queue, watch-post-publish-queue)
+#
+# Requirements:
+#   The calling job must grant `actions: write` so `watch.sh` can cancel a
+#   stranded workflow run through the GitHub Actions REST API.
+
 name: Watch self-hosted pool queue
 description: Cancel the workflow run when a self-hosted pool job stays queued past a timeout.
 
