@@ -192,6 +192,7 @@ runs:
         mkdir -p "${pool_local_cache}" "${spm_cache}" "${tuist_spm_cache}"
         {
             printf 'SWIFT_MK_POOL=1\n'
+            printf 'SWIFT_MK_POOL_CACHE_ROOT=%s\n' "${POOL_CACHE_ROOT}"
             printf 'SWIFT_MK_POOL_LOCAL_CACHE=%s\n' "${pool_local_cache}"
             printf 'SWIFT_MK_SPM_CACHE=%s\n' "${spm_cache}"
             printf 'SWIFT_MK_TUIST_SPM_CACHE=%s\n' "${tuist_spm_cache}"

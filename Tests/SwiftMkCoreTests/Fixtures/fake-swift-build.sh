@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Minimal fake `swift` executable used by ToolchainBuildScriptTests.
+# Minimal fake `swift` executable used by ResolveSwiftMkScriptTests.
 #
 # Purpose:
 #   Records `--scratch-path` and emits a runnable fake `swift-mk` binary plus
@@ -10,7 +10,7 @@ set -euo pipefail
 #   without running a real SwiftPM build.
 #
 # Caller:
-#   Tests/SwiftMkCoreTests/ToolchainBuildScriptTests.swift
+#   Tests/SwiftMkCoreTests/ResolveSwiftMkScriptTests.swift
 #
 # Required environment variables:
 #   FAKE_SWIFT_BIN_DIR  Directory where fake build outputs are staged.

@@ -16,7 +16,7 @@ import Testing
 enum ResolveSwiftMkScriptTests {
   @Test
   static func buildScriptHonorsScratchPathOverrideAndDefault() throws {
-    try withTemporaryDirectory { directory in
+    try ScriptTestSupport.withTemporaryDirectory(prefix: "swift-mk-resolve-script") { directory in
       let harness = try makeFakeToolchainHarness(in: directory)
       let outputPath = directory.appendingPathComponent("out/swift-mk").path
       let overrideScratch = directory.appendingPathComponent("custom-scratch").path
@@ -42,7 +42,7 @@ enum ResolveSwiftMkScriptTests {
 
   @Test
   static func poolResolveScriptPublishesAndRestoresSharedBinary() throws {
-    try withTemporaryDirectory { directory in
+    try ScriptTestSupport.withTemporaryDirectory(prefix: "swift-mk-resolve-script") { directory in
       let harness = try makeFakeToolchainHarness(in: directory)
       let poolCache = directory.appendingPathComponent("pool-cache", isDirectory: true)
       let runnerTemp = directory.appendingPathComponent("runner-temp", isDirectory: true)
@@ -117,11 +117,11 @@ enum ResolveSwiftMkScriptTests {
       atomically: true,
       encoding: .utf8)
     try fileManager.copyItem(
-      at: repoRoot().appendingPathComponent("scripts/swift-mk-build.sh"),
+      at: ScriptTestSupport.repoRoot().appendingPathComponent("scripts/swift-mk-build.sh"),
       to: scriptsDirectory.appendingPathComponent("swift-mk-build.sh"))
     let fakeSwiftTarget = fakeBinDirectory.appendingPathComponent("swift")
     try fileManager.copyItem(
-      at: fixtureURL("fake-swift-build.sh"),
+      at: ScriptTestSupport.fixtureURL("fake-swift-build.sh"),
       to: fakeSwiftTarget)
     try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeSwiftTarget.path)
 
@@ -145,7 +145,7 @@ enum ResolveSwiftMkScriptTests {
       "SWIFT_MK_BIN": outputPath,
       "SWIFT_MK_BUILD_REPO": harness.packageDirectory.path,
       "FAKE_SWIFT_BIN_DIR": harness.stagedBuildDirectory.path,
-      "FAKE_SWIFT_MK_SRC": fixtureURL("fake-swift-mk-bin.sh").path,
+      "FAKE_SWIFT_MK_SRC": ScriptTestSupport.fixtureURL("fake-swift-mk-bin.sh").path,
       "FAKE_SWIFT_SCRATCH_LOG": harness.scratchLog.path,
       "FAKE_SWIFT_BUILD_LOG": harness.buildLog.path,
     ]
@@ -162,7 +162,7 @@ enum ResolveSwiftMkScriptTests {
     runnerTemp: String,
     githubEnv: String
   ) -> Shell.Result {
-    let scriptPath = repoRoot().appendingPathComponent(
+    let scriptPath = ScriptTestSupport.repoRoot().appendingPathComponent(
       ".github/actions/setup-build-env/resolve-swift-mk.sh")
     let existingPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
     let environment: [String: String] = [
@@ -176,7 +176,7 @@ enum ResolveSwiftMkScriptTests {
       "SWIFT_MK_SRC": harness.packageDirectory.path,
       "SWIFT_MK_SRC_HASH": "test-hash-v1",
       "FAKE_SWIFT_BIN_DIR": harness.stagedBuildDirectory.path,
-      "FAKE_SWIFT_MK_SRC": fixtureURL("fake-swift-mk-bin.sh").path,
+      "FAKE_SWIFT_MK_SRC": ScriptTestSupport.fixtureURL("fake-swift-mk-bin.sh").path,
       "FAKE_SWIFT_SCRATCH_LOG": harness.scratchLog.path,
       "FAKE_SWIFT_BUILD_LOG": harness.buildLog.path,
     ]
@@ -189,32 +189,5 @@ enum ResolveSwiftMkScriptTests {
     }
     let text = try String(contentsOf: url, encoding: .utf8)
     return text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-  }
-
-  private static func fixtureURL(_ name: String) -> URL {
-    repoRoot().appendingPathComponent("Tests/SwiftMkCoreTests/Fixtures/\(name)")
-  }
-
-  private static func repoRoot() -> URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-  }
-
-  private static func withTemporaryDirectory(_ run: (URL) throws -> Void) throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "swift-mk-resolve-script-\(UUID().uuidString)",
-      isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer {
-      let removal = Result {
-        try FileManager.default.removeItem(at: directory)
-      }
-      if case .failure(let error) = removal {
-        Issue.record("could not remove temporary directory \(directory.path): \(error)")
-      }
-    }
-    try run(directory)
   }
 }

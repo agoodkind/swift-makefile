@@ -166,49 +166,64 @@ enum NotarizeEnvironmentTests {
 // MARK: - NotarizeConcurrencyTests
 
 enum NotarizeConcurrencyTests {
-  private actor ConcurrencyTracker {
-    var activeCount = 0
-    var maxActiveCount = 0
-    var completedPaths: [String] = []
+  private final class ConcurrencyTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var activeCount = 0
+    private var recordedMaxActiveCount = 0
+    private var recordedCompletedPaths: [String] = []
+
+    var maxActiveCount: Int {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedMaxActiveCount
+    }
+
+    var completedPaths: [String] {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedCompletedPaths
+    }
 
     func enter() {
+      lock.lock()
       activeCount += 1
-      if activeCount > maxActiveCount {
-        maxActiveCount = activeCount
+      if activeCount > recordedMaxActiveCount {
+        recordedMaxActiveCount = activeCount
       }
+      lock.unlock()
     }
 
     func leave(path: String) {
+      lock.lock()
       activeCount -= 1
-      completedPaths.append(path)
+      recordedCompletedPaths.append(path)
+      lock.unlock()
     }
   }
 
   @Test
-  static func multipleArtifactsExecuteConcurrently() async throws {
+  static func multipleArtifactsExecuteConcurrently() throws {
     let tracker = ConcurrencyTracker()
     let paths = ["/tmp/App-arm64.dmg", "/tmp/App-x86_64.dmg", "/tmp/App-universal.dmg"]
 
-    try await Notarize.notarizeArtifacts(paths: paths) { path in
-      await tracker.enter()
-      try await Task.sleep(for: .milliseconds(80))
-      await tracker.leave(path: path)
+    try Notarize.notarizeArtifacts(paths: paths) { path in
+      tracker.enter()
+      Thread.sleep(forTimeInterval: 0.08)
+      tracker.leave(path: path)
     }
 
-    let maxConcurrency = await tracker.maxActiveCount
-    let completed = await tracker.completedPaths
-    #expect(maxConcurrency >= 2)
-    #expect(Set(completed) == Set(paths))
+    #expect(tracker.maxActiveCount >= 2)
+    #expect(Set(tracker.completedPaths) == Set(paths))
   }
 
   @Test
-  static func multiArtifactFailuresReportDeterministicallyByInputOrder() async {
+  static func multiArtifactFailuresReportDeterministicallyByInputOrder() {
     let paths = ["/tmp/first.dmg", "/tmp/second.dmg", "/tmp/third.dmg"]
 
-    await #expect(throws: Notarize.ArtifactFailure.submissionFailed("/tmp/first.dmg")) {
-      try await Notarize.notarizeArtifacts(paths: paths) { path in
+    #expect(throws: Notarize.ArtifactFailure.submissionFailed("/tmp/first.dmg")) {
+      try Notarize.notarizeArtifacts(paths: paths) { path in
         if path == "/tmp/first.dmg" {
-          try await Task.sleep(for: .milliseconds(80))
+          Thread.sleep(forTimeInterval: 0.08)
           throw Notarize.ArtifactFailure.submissionFailed(path)
         }
         if path == "/tmp/second.dmg" {

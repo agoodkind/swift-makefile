@@ -101,11 +101,11 @@ swift_mk_pool_cache_args() {
     local swiftpm_cache_path
 
     package_path="$1"
-    pool_cache_root="/Volumes/My Shared Files/cache"
+    pool_cache_root="${SWIFT_MK_POOL_CACHE_ROOT:-}"
     if [[ "${SWIFT_MK_POOL:-}" != "1" ]]; then
         return
     fi
-    if [[ ! -d "${pool_cache_root}" ]]; then
+    if [[ -z "${pool_cache_root}" || ! -d "${pool_cache_root}" ]]; then
         return
     fi
 

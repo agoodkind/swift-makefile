@@ -16,7 +16,7 @@ import Testing
 enum StartCasProxyScriptTests {
   @Test
   static func poolModeDiscoversGatewayStartsProxyAndExportsSocket() throws {
-    try withTemporaryDirectory { directory in
+    try ScriptTestSupport.withTemporaryDirectory(prefix: "swift-mk-cas-proxy-test") { directory in
       let fileManager = FileManager.default
       let poolCache = directory.appendingPathComponent("pool-cache", isDirectory: true)
       let poolBin = poolCache.appendingPathComponent("bin", isDirectory: true)
@@ -31,11 +31,13 @@ enum StartCasProxyScriptTests {
       fileManager.createFile(atPath: githubEnv.path, contents: Data())
 
       let brokerTarget = poolBin.appendingPathComponent("gha-mac-broker")
-      try fileManager.copyItem(at: fixtureURL("fake-cas-broker.sh"), to: brokerTarget)
+      try fileManager.copyItem(
+        at: ScriptTestSupport.fixtureURL("fake-cas-broker.sh"), to: brokerTarget)
       try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brokerTarget.path)
 
       let routeTarget = fakePathDir.appendingPathComponent("route")
-      try fileManager.copyItem(at: fixtureURL("fake-route.sh"), to: routeTarget)
+      try fileManager.copyItem(
+        at: ScriptTestSupport.fixtureURL("fake-route.sh"), to: routeTarget)
       try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: routeTarget.path)
 
       let existingPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
@@ -65,7 +67,7 @@ enum StartCasProxyScriptTests {
 
   @Test
   static func skipsGracefullyOnForkPullRequestAndMissingPoolBinary() throws {
-    try withTemporaryDirectory { directory in
+    try ScriptTestSupport.withTemporaryDirectory(prefix: "swift-mk-cas-proxy-test") { directory in
       let githubEnv = directory.appendingPathComponent("github-env")
       let runnerTemp = directory.appendingPathComponent("runner-temp", isDirectory: true)
       try FileManager.default.createDirectory(at: runnerTemp, withIntermediateDirectories: true)
@@ -100,33 +102,7 @@ enum StartCasProxyScriptTests {
   }
 
   private static func startCasProxyScript() -> URL {
-    repoRoot().appendingPathComponent(".github/actions/setup-build-env/start-cas-proxy.sh")
-  }
-
-  private static func fixtureURL(_ name: String) -> URL {
-    repoRoot().appendingPathComponent("Tests/SwiftMkCoreTests/Fixtures/\(name)")
-  }
-
-  private static func repoRoot() -> URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-  }
-
-  private static func withTemporaryDirectory(_ run: (URL) throws -> Void) throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "swift-mk-cas-proxy-test-\(UUID().uuidString)",
-      isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer {
-      let removal = Result {
-        try FileManager.default.removeItem(at: directory)
-      }
-      if case .failure(let error) = removal {
-        Issue.record("could not remove temporary directory \(directory.path): \(error)")
-      }
-    }
-    try run(directory)
+    ScriptTestSupport.repoRoot()
+      .appendingPathComponent(".github/actions/setup-build-env/start-cas-proxy.sh")
   }
 }

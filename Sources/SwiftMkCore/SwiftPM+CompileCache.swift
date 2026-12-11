@@ -18,8 +18,9 @@ extension SwiftPM {
 
   public static func cacheArguments(for request: Request? = nil) -> [String] {
     let environment = request?.environment ?? [:]
-    var args = Env.words(environmentValue("SWIFT_MK_SWIFTPM_CACHE_ARGS", in: environment))
-    let explicitBuildSystem = buildSystemOption(in: args + (request?.extraArguments ?? []))
+    var args = Env.words(Env.get("SWIFT_MK_SWIFTPM_CACHE_ARGS", in: environment) ?? "")
+    let explicitBuildSystem = optionValue(
+      "--build-system", in: args + (request?.extraArguments ?? []))?.lowercased()
     let effectiveBuildSystem = explicitBuildSystem ?? "native"
     let compileFlags = compileCacheArguments(
       packagePath: request?.packagePath,
@@ -40,7 +41,7 @@ extension SwiftPM {
     buildSystem: String? = nil,
     developerDir: String? = nil
   ) -> [String] {
-    guard environmentValue("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", in: environment) == "YES"
+    guard Env.get("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", in: environment) == "YES"
     else {
       return []
     }
@@ -54,7 +55,7 @@ extension SwiftPM {
       return []
     }
     let diagnosticsEnabled = isTruthy(
-      environmentValue("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", in: environment))
+      Env.get("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", in: environment))
     let remoteCAS = remoteCASConfig(
       buildSystem: buildSystem,
       environment: environment,
@@ -81,7 +82,7 @@ extension SwiftPM {
     if diagnosticsEnabled {
       flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
     }
-    if environmentValue("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", in: environment) == "YES" {
+    if Env.get("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", in: environment) == "YES" {
       flags.append(
         contentsOf: cxxCompileCacheArguments(
           casPath: path,
@@ -129,17 +130,19 @@ extension SwiftPM {
     return flags
   }
 
-  static func buildSystemOption(in arguments: [String]) -> String? {
+  static func optionValue(_ flag: String, in arguments: [String]) -> String? {
+    let prefix = "\(flag)="
     for (index, argument) in arguments.enumerated() {
-      if argument == "--build-system", index + 1 < arguments.count {
-        return arguments[index + 1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let rawValue: String
+      if argument == flag, index + 1 < arguments.count {
+        rawValue = arguments[index + 1]
+      } else if argument.hasPrefix(prefix) {
+        rawValue = String(argument.dropFirst(prefix.count))
+      } else {
+        continue
       }
-      if argument.hasPrefix("--build-system=") {
-        let value = String(argument.dropFirst("--build-system=".count))
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-          .lowercased()
-        return value.isEmpty ? nil : value
-      }
+      let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? nil : trimmed
     }
     return nil
   }
@@ -157,7 +160,7 @@ extension SwiftPM {
       return nil
     }
     let explicitRemoteEnable = isTruthy(
-      environmentValue("SWIFT_MK_SWIFTPM_REMOTE_CAS", in: environment))
+      Env.get("SWIFT_MK_SWIFTPM_REMOTE_CAS", in: environment))
     guard normalizedBuildSystem == "native" || explicitRemoteEnable else {
       return nil
     }
@@ -181,20 +184,19 @@ extension SwiftPM {
     let resolvedDir: String
     if let developerDir, !developerDir.isEmpty {
       resolvedDir = developerDir
+    } else if let envDeveloperDir = Env.get("DEVELOPER_DIR", in: environment)?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !envDeveloperDir.isEmpty
+    {
+      resolvedDir = envDeveloperDir
     } else {
-      let envDeveloperDir = environmentValue("DEVELOPER_DIR", in: environment)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      if !envDeveloperDir.isEmpty {
-        resolvedDir = envDeveloperDir
-      } else {
-        Output.debug("swiftpm: probing developer directory for CAS plugin")
-        let probe = Shell.run("xcode-select", ["-p"])
-        let trimmed = probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard probe.status == 0, !trimmed.isEmpty else {
-          return nil
-        }
-        resolvedDir = trimmed
+      Output.debug("swiftpm: probing developer directory for CAS plugin")
+      let probe = Shell.run("xcode-select", ["-p"])
+      let trimmed = probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard probe.status == 0, !trimmed.isEmpty else {
+        return nil
       }
+      resolvedDir = trimmed
     }
     let candidate = (resolvedDir as NSString).appendingPathComponent(
       "usr/lib/libToolchainCASPlugin.dylib")
@@ -202,16 +204,6 @@ extension SwiftPM {
       return nil
     }
     return candidate
-  }
-
-  private static func environmentValue(
-    _ key: String,
-    in environment: [String: String]
-  ) -> String {
-    if let overrideValue = environment[key] {
-      return overrideValue
-    }
-    return Env.get(key)
   }
 
   private static func cxxPrefixMaps(
@@ -237,7 +229,7 @@ extension SwiftPM {
       }
     }
 
-    let rawCustom = environmentValue("SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS", in: environment)
+    let rawCustom = Env.get("SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS", in: environment) ?? ""
     for line in rawCustom.split(whereSeparator: \.isNewline) {
       let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
       guard let equalsIndex = trimmed.firstIndex(of: "=") else {
@@ -253,7 +245,8 @@ extension SwiftPM {
     return mappings
   }
 
-  private static func isTruthy(_ value: String) -> Bool {
-    ["1", "true", "yes", "on"].contains(value.lowercased())
+  private static func isTruthy(_ value: String?) -> Bool {
+    guard let value else { return false }
+    return ["1", "true", "yes", "on"].contains(value.lowercased())
   }
 }

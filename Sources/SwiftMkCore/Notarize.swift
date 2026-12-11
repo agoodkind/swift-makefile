@@ -260,10 +260,15 @@ public enum Notarize {
         return false
       }
     }
-    if paths.count == 1, let singlePath = paths.first {
-      return processArtifact(singlePath, credentials: credentials)  // gitleaks:allow
+    do {
+      try notarizeArtifacts(paths: paths) { path in
+        try processArtifact(path, credentials: credentials)  // gitleaks:allow
+      }
+      return true
+    } catch {
+      Output.error("notarize: artifact batch failed: \(error)")
+      return false
     }
-    return runConcurrentlyBlocking(paths: paths, credentials: credentials)  // gitleaks:allow
   }
 }
 
@@ -275,109 +280,60 @@ extension Notarize {
     case stapleFailed(String)
   }
 
-  private struct IndexedOutcome: Sendable {
-    let index: Int
-    let error: Error?
-  }
-
-  private final class OutcomeBox: @unchecked Sendable {
+  private final class FailureSlots: @unchecked Sendable {
     private let lock = NSLock()
-    private var succeeded = false
+    private var errors: [Error?]
 
-    func store(_ value: Bool) {
+    init(count: Int) {
+      errors = [Error?](repeating: nil, count: count)
+    }
+
+    func record(_ error: Error, at index: Int) {
       lock.lock()
-      succeeded = value
+      errors[index] = error
       lock.unlock()
     }
 
-    func load() -> Bool {
+    var firstError: Error? {
       lock.lock()
       defer { lock.unlock() }
-      return succeeded
+      for error in errors {
+        if let error {
+          return error
+        }
+      }
+      return nil
     }
   }
 
   static func processArtifact(
     _ path: String,
     credentials: Credentials  // gitleaks:allow
-  ) -> Bool {
+  ) throws {
     guard submit(artifact: path, credentials: credentials) else {  // gitleaks:allow
-      return false
+      throw ArtifactFailure.submissionFailed(path)
     }
-    return staple(artifact: path)
-  }
-
-  private static func processArtifactAsync(
-    _ path: String,
-    credentials: Credentials  // gitleaks:allow
-  ) async throws {
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      DispatchQueue.global(qos: .userInitiated).async {
-        guard submit(artifact: path, credentials: credentials) else {  // gitleaks:allow
-          continuation.resume(throwing: ArtifactFailure.submissionFailed(path))
-          return
-        }
-        guard staple(artifact: path) else {
-          continuation.resume(throwing: ArtifactFailure.stapleFailed(path))
-          return
-        }
-        continuation.resume()
-      }
+    guard staple(artifact: path) else {
+      throw ArtifactFailure.stapleFailed(path)
     }
   }
 
-  private static func runConcurrentlyBlocking(
-    paths: [String],
-    credentials: Credentials  // gitleaks:allow
-  ) -> Bool {
-    let outcome = OutcomeBox()
-    let semaphore = DispatchSemaphore(value: 0)
-    Task {
-      do {
-        try await notarizeArtifacts(paths: paths) { path in
-          try await processArtifactAsync(path, credentials: credentials)  // gitleaks:allow
-        }
-        outcome.store(true)
-      } catch {
-        Output.error("notarize: artifact batch failed: \(error)")
-        outcome.store(false)
-      }
-      semaphore.signal()
-    }
-    semaphore.wait()
-    return outcome.load()
-  }
-
-  /// Executes `worker` across `paths`, running concurrently in a throwing task
-  /// group when `paths.count > 1`. Collects all outcomes and throws the lowest
-  /// index error so multi-artifact error reporting stays deterministic.
+  /// Executes `worker` concurrently across `paths`, collecting outcomes and
+  /// throwing the lowest-index error so multi-artifact error reporting stays deterministic.
   static func notarizeArtifacts(
     paths: [String],
-    worker: @escaping @Sendable (String) async throws -> Void
-  ) async throws {
-    if paths.count == 1, let singlePath = paths.first {
-      try await worker(singlePath)
-      return
-    }
-    try await withThrowingTaskGroup(of: IndexedOutcome.self) { group in
-      for (index, path) in paths.enumerated() {
-        group.addTask {
-          do {
-            try await worker(path)
-            return IndexedOutcome(index: index, error: nil)
-          } catch {
-            return IndexedOutcome(index: index, error: error)
-          }
+    worker: @Sendable (String) throws -> Void
+  ) throws {
+    let failures = FailureSlots(count: paths.count)
+    withoutActuallyEscaping(worker) { escapingWorker in
+      DispatchQueue.concurrentPerform(iterations: paths.count) { index in
+        if case .failure(let error) = Result(catching: { try escapingWorker(paths[index]) }) {
+          failures.record(error, at: index)
         }
       }
-      var failures: [IndexedOutcome] = []
-      for try await outcome in group where outcome.error != nil {
-        failures.append(outcome)
-      }
-      failures.sort { lhs, rhs in lhs.index < rhs.index }
-      if let firstError = failures.first?.error {
-        throw firstError
-      }
+    }
+    if let firstError = failures.firstError {
+      throw firstError
     }
   }
 }

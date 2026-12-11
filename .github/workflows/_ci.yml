@@ -477,7 +477,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && secrets.LOCAL_POOL_CAPACITY_TOKEN || '' }}
+          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
       - name: Run CI gate
         if: ${{ github.repository != 'agoodkind/swift-makefile' }}
         uses: agoodkind/swift-makefile/.github/actions/ci-gate@main
@@ -538,7 +538,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && secrets.LOCAL_POOL_CAPACITY_TOKEN || '' }}
+          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
       - name: Run CI gate
         if: ${{ github.repository != 'agoodkind/swift-makefile' }}
         uses: agoodkind/swift-makefile/.github/actions/ci-gate@main
@@ -700,7 +700,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && secrets.LOCAL_POOL_CAPACITY_TOKEN || '' }}
+          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
       - name: Run CI gate
         if: ${{ github.repository != 'agoodkind/swift-makefile' }}
         uses: agoodkind/swift-makefile/.github/actions/ci-gate@main
@@ -754,7 +754,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && secrets.LOCAL_POOL_CAPACITY_TOKEN || '' }}
+          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
       - name: Run CI gate
         if: ${{ github.repository != 'agoodkind/swift-makefile' }}
         uses: agoodkind/swift-makefile/.github/actions/ci-gate@main

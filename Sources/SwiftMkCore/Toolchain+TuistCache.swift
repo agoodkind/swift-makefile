@@ -115,12 +115,13 @@ extension Toolchain {
     return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  private static let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
+
   /// Inject `SWIFT_MK_XCODEBUILD_ARGS` unless the request already configures
   /// `COMPILATION_CACHE_ENABLE_CACHING`, and append remote CAS plugin settings
   /// when `SWIFT_MK_CAS_REMOTE_SERVICE_PATH` points to an existing path and
   /// caching is not explicitly disabled on the request.
   static func xcodeCompilationCacheArguments(for request: Request) -> [String] {
-    let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
     let existingCacheValue = settingValue(forKey: cacheSettingKey, in: request)
     if let existingCacheValue, isDisabledSettingValue(existingCacheValue) {
       return []
@@ -140,52 +141,41 @@ extension Toolchain {
     guard let servicePath = resolvedRemoteCASServicePath() else {
       return []
     }
-    let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
-    let pluginSettingKey = "COMPILATION_CACHE_ENABLE_PLUGIN"
-    let servicePathKey = "COMPILATION_CACHE_REMOTE_SERVICE_PATH"
+    let settings = [
+      (cacheSettingKey, "YES"),
+      ("COMPILATION_CACHE_ENABLE_PLUGIN", "YES"),
+      ("COMPILATION_CACHE_REMOTE_SERVICE_PATH", servicePath),
+    ]
     var args: [String] = []
-    if !hasSetting(cacheSettingKey, in: request, extraTokens: existingArguments) {
-      args.append("\(cacheSettingKey)=YES")
-    }
-    if !hasSetting(pluginSettingKey, in: request, extraTokens: existingArguments) {
-      args.append("\(pluginSettingKey)=YES")
-    }
-    if !hasSetting(servicePathKey, in: request, extraTokens: existingArguments) {
-      args.append("\(servicePathKey)=\(servicePath)")
+    for (key, value) in settings
+    where settingValue(forKey: key, in: request, extraTokens: existingArguments) == nil {
+      args.append("\(key)=\(value)")
     }
     return args
   }
 
-  private static func settingValue(forKey key: String, in request: Request) -> String? {
+  private static func settingValue(
+    forKey key: String,
+    in request: Request,
+    extraTokens: [String] = []
+  ) -> String? {
     let upperKey = key.uppercased()
     for (settingKey, settingValue) in request.extraSettings
     where settingKey.uppercased() == upperKey {
       return settingValue
     }
     let prefix = upperKey + "="
-    for token in request.extraArguments where token.uppercased().hasPrefix(prefix) {
+    for token in request.extraArguments + extraTokens where token.uppercased().hasPrefix(prefix) {
       return String(token.dropFirst(prefix.count))
     }
     return nil
   }
 
-  private static func hasSetting(
-    _ key: String,
-    in request: Request,
-    extraTokens: [String]
-  ) -> Bool {
-    if settingValue(forKey: key, in: request) != nil {
-      return true
-    }
-    let prefix = key.uppercased() + "="
-    return extraTokens.contains { token in
-      token.uppercased().hasPrefix(prefix)
-    }
-  }
-
   private static func isDisabledSettingValue(_ value: String) -> Bool {
     let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return ["no", "false", "0", "off", "none", "disabled"].contains(normalized)
+    return normalized == "no"
+      || normalized == "false"
+      || Toolchain.sharedCacheDisableTokens.contains(normalized)
   }
 
   /// Run a `tuist` dependency-resolution command, isolating and self-healing the

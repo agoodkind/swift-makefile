@@ -148,16 +148,16 @@ public enum Build {
     _ command: String,
     flags: [String]? = nil
   ) -> String {
-    let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+    let words = Env.words(command)
     let resolvedFlags =
       flags
       ?? SwiftPM.compileCacheArguments(
-        packagePath: packagePathOption(in: command),
-        buildSystem: SwiftPM.buildSystemOption(in: words))
+        packagePath: SwiftPM.optionValue("--package-path", in: words),
+        buildSystem: SwiftPM.optionValue("--build-system", in: words)?.lowercased())
     guard !resolvedFlags.isEmpty else {
       return command
     }
-    guard isBareSwiftCompile(command) else {
+    guard isBareSwiftCompile(command, words: words) else {
       Output.debug(
         "build: leaving the configured command unchanged; it is not a single bare "
           + "`swift build`/`swift test`, so route it through `swift-mk toolchain "
@@ -173,33 +173,16 @@ public enum Build {
     return ([command] + resolvedFlags.map(shellQuoted)).joined(separator: " ")
   }
 
-  /// Extract `--package-path <value>` from a bare SwiftPM command so C++ CAS
-  /// prefix maps align with `SwiftPM.Request(packagePath:)`.
-  private static func packagePathOption(in command: String) -> String? {
-    let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
-    for (index, word) in words.enumerated() {
-      if word == "--package-path", index + 1 < words.count {
-        return words[index + 1]
-      }
-      if word.hasPrefix("--package-path=") {
-        let value = String(word.dropFirst("--package-path=".count))
-        return value.isEmpty ? nil : value
-      }
-    }
-    return nil
-  }
-
-  /// Whether the command is one `swift build` or `swift test` with no shell operator,
-  /// so appended arguments land on that invocation, and on nothing else, as options
-  /// swift itself parses.
-  static func isBareSwiftCompile(_ command: String) -> Bool {
+  /// Whether the command is one `swift build` or `swift test` without any shell operator,
+  /// so appended arguments land on that invocation as options swift itself parses.
+  static func isBareSwiftCompile(_ command: String, words: [String]? = nil) -> Bool {
     let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
     let appendableSubcommands = ["build", "test"]
-    let words = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+    let resolvedWords = words ?? Env.words(trimmed)
     // The executable word and the subcommand word.
     let minimumInvocationWords = 2
-    guard words.count >= minimumInvocationWords, words[0] == "swift",
-      appendableSubcommands.contains(words[1])
+    guard resolvedWords.count >= minimumInvocationWords, resolvedWords[0] == "swift",
+      appendableSubcommands.contains(resolvedWords[1])
     else {
       return false
     }

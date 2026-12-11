@@ -413,7 +413,7 @@ extension Toolchain {
     honorDisableToken: Bool = true,
     environment: [String: String] = [:]
   ) -> String? {
-    let raw = (environment[envName] ?? Env.get(envName))
+    let raw = (Env.get(envName, in: environment) ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let isDisableToken = sharedCacheDisableTokens.contains(raw.lowercased())
     if isDisableToken, honorDisableToken {
@@ -428,11 +428,12 @@ extension Toolchain {
 
   /// Returns `SWIFT_MK_CAS_REMOTE_SERVICE_PATH` when set to an existing path.
   static func resolvedRemoteCASServicePath(environment: [String: String] = [:]) -> String? {
-    let raw =
-      (environment["SWIFT_MK_CAS_REMOTE_SERVICE_PATH"]
-      ?? Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH"))
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !raw.isEmpty, !sharedCacheDisableTokens.contains(raw.lowercased()) else {
+    guard
+      let raw = Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", in: environment)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      !raw.isEmpty,
+      !sharedCacheDisableTokens.contains(raw.lowercased())
+    else {
       return nil
     }
     return FileManager.default.fileExists(atPath: raw) ? raw : nil
@@ -480,7 +481,7 @@ extension Toolchain {
   private static func defaultSharedCacheRoot(environment: [String: String] = [:]) -> URL {
     // The cache plan also reads $HOME. The account home is the fallback when HOME
     // is unset.
-    let home = environment["HOME"] ?? Env.get("HOME")
+    let home = Env.get("HOME", in: environment) ?? ""
     let base =
       home.isEmpty
       ? FileManager.default.homeDirectoryForCurrentUser
