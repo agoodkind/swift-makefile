@@ -360,6 +360,7 @@ jobs:
     outputs:
       label: ${{ steps.route-local.outputs.label || steps.route-remote.outputs.label }}
       on_pool: ${{ steps.route-local.outputs.on_pool || steps.route-remote.outputs.on_pool }}
+      run: ${{ needs.changes.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         if: ${{ github.repository == 'agoodkind/swift-makefile' }}
@@ -412,18 +413,11 @@ jobs:
   # A pool runner that disconnects mid-job ends as cancelled.
   # verify aggregates results into the single required Verify status check.
   verify-pool:
-    name: Verify (${{ needs.changes.outputs.run == 'false' && 'skipped' || (needs.route-verify.outputs.on_pool == 'true' && 'self-hosted' || 'github-hosted') }})
-    needs: [route-verify, changes]
-    # !cancelled() lets verify-pool run when changes fails.
-    # An empty run value requests full CI.
-    # Requiring route-verify success enforces the default-branch push gate and
-    # prevents an undefined runs-on value.
-    # A routing failure produces a Verify failure instead of an empty runner
-    # label.
-    if: ${{ !cancelled() && needs.route-verify.result == 'success' }}
+    name: Verify (${{ needs.route-verify.outputs.run == 'false' && 'skipped' || (needs.route-verify.outputs.on_pool == 'true' && 'self-hosted' || 'github-hosted') }})
+    needs: [route-verify]
     # A docs-only push with an index-confirmed skip uses Ubuntu to avoid
     # occupying a macOS pool slot.
-    runs-on: ${{ needs.changes.outputs.run == 'false' && 'ubuntu-latest' || needs.route-verify.outputs.label }}
+    runs-on: ${{ needs.route-verify.outputs.run == 'false' && 'ubuntu-latest' || needs.route-verify.outputs.label }}
     timeout-minutes: ${{ (inputs.release-dry-run && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') && inputs.release-timeout-minutes || inputs.timeout-minutes }}
     permissions:
       contents: read
@@ -439,8 +433,8 @@ jobs:
         uses: ./.github/actions/ci-gate
         with: &verify-pool-inputs
           gate: verify
-          runner: ${{ needs.changes.outputs.run == 'false' && 'ubuntu-latest' || needs.route-verify.outputs.label }}
-          run: ${{ needs.changes.outputs.run }}
+          runner: ${{ needs.route-verify.outputs.run == 'false' && 'ubuntu-latest' || needs.route-verify.outputs.label }}
+          run: ${{ needs.route-verify.outputs.run }}
           release-dry-run: ${{ inputs.release-dry-run }}
           # Fork pull requests receive no secrets. Dependabot reads its own secret set.
           # Neither can run a signed stage.
@@ -552,6 +546,8 @@ jobs:
     # ci-infra-retry.yml can rerun cancelled workflows on hosted runners.
     if: ${{ !cancelled() && needs.route-verify.result != 'skipped' }}
     needs: [route-verify, verify-pool, verify-hosted]
+    outputs:
+      run: ${{ needs.route-verify.outputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -581,11 +577,8 @@ jobs:
   # and extra-targets-hosted skips.
   route-extra-targets:
     name: Route Extra Targets Job
-    needs: [changes, verify]
-    # !cancelled() overrides GitHub's implicit skip after Verify finishes.
-    # A cancelled run skips this job.
-    # The needs.verify.result == 'success' condition requires Verify to succeed.
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.verify.result == 'success' && (inputs.extra-targets != '[]' || inputs.targets != '["lint","build","test","audit"]') }}
+    needs: [verify]
+    if: ${{ (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && (inputs.extra-targets != '[]' || inputs.targets != '["lint","build","test","audit"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -593,6 +586,7 @@ jobs:
     outputs:
       label: ${{ steps.route-local.outputs.label || steps.route-remote.outputs.label }}
       on_pool: ${{ steps.route-local.outputs.on_pool || steps.route-remote.outputs.on_pool }}
+      run: ${{ needs.verify.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         if: ${{ github.repository == 'agoodkind/swift-makefile' }}
@@ -602,7 +596,7 @@ jobs:
         uses: ./.github/actions/plan-runner
         with:
           runner: ${{ inputs.runner }}
-          local-pool-capacity-url: ${{ needs.changes.outputs.run == 'false' && '' || inputs.local-pool-capacity-url }}
+          local-pool-capacity-url: ${{ needs.verify.outputs.run == 'false' && '' || inputs.local-pool-capacity-url }}
           local-pool-label: ${{ inputs.local-pool-label }}
           capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
       - name: Plan runner
@@ -611,7 +605,7 @@ jobs:
         uses: agoodkind/swift-makefile/.github/actions/plan-runner@main
         with:
           runner: ${{ inputs.runner }}
-          local-pool-capacity-url: ${{ needs.changes.outputs.run == 'false' && '' || inputs.local-pool-capacity-url }}
+          local-pool-capacity-url: ${{ needs.verify.outputs.run == 'false' && '' || inputs.local-pool-capacity-url }}
           local-pool-label: ${{ inputs.local-pool-label }}
           capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
@@ -650,12 +644,12 @@ jobs:
     # routing succeeds and the detector output is not 'false'.
     # The aggregator reports a failure when routing fails.
     # verify-pool also skips after a routing failure.
-    name: Extra Targets (${{ (needs.route-extra-targets.result != 'success' || needs.changes.outputs.run == 'false') && 'skipped' || (needs.route-extra-targets.outputs.on_pool == 'true' && 'self-hosted' || 'github-hosted') }})
-    needs: [route-extra-targets, changes, verify]
+    name: Extra Targets (${{ (needs.route-extra-targets.result != 'success' || needs.route-extra-targets.outputs.run == 'false') && 'skipped' || (needs.route-extra-targets.outputs.on_pool == 'true' && 'self-hosted' || 'github-hosted') }})
+    needs: [route-extra-targets]
     if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && (needs.route-extra-targets.result == 'success' || needs.route-extra-targets.result == 'skipped') }}
     # The Ubuntu fallback prevents runs without bespoke targets from occupying
     # a macOS pool slot.
-    runs-on: ${{ (needs.route-extra-targets.result == 'success' && needs.changes.outputs.run != 'false') && needs.route-extra-targets.outputs.label || 'ubuntu-latest' }}
+    runs-on: ${{ (needs.route-extra-targets.result == 'success' && needs.route-extra-targets.outputs.run != 'false') && needs.route-extra-targets.outputs.label || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
@@ -669,13 +663,13 @@ jobs:
         uses: ./.github/actions/ci-gate
         with: &extra-targets-pool-inputs
           gate: extra-targets
-          runner: ${{ (needs.route-extra-targets.result == 'success' && needs.changes.outputs.run != 'false') && needs.route-extra-targets.outputs.label || 'ubuntu-latest' }}
+          runner: ${{ (needs.route-extra-targets.result == 'success' && needs.route-extra-targets.outputs.run != 'false') && needs.route-extra-targets.outputs.label || 'ubuntu-latest' }}
           # The gate performs no work when routing skips because no bespoke targets
           # exist or a gate did not pass.
           # The gate runs when the detector output is empty to preserve the detector's
           # fail-safe behavior.
           # The other gates also run when the detector output is empty.
-          run: ${{ needs.route-extra-targets.result != 'success' && 'false' || needs.changes.outputs.run }}
+          run: ${{ needs.route-extra-targets.result != 'success' && 'false' || needs.route-extra-targets.outputs.run }}
           extra-targets: ${{ inputs.extra-targets }}
           targets: ${{ inputs.targets }}
           xcode-version: ${{ inputs.xcode-version }}
@@ -712,9 +706,7 @@ jobs:
     # !cancelled() overrides GitHub's implicit skip.
     # The hosted retry requires an unsuccessful pool attempt on a pool-routed run.
     # A cancelled run skips the hosted retry.
-    # The if: checks extra targets inline because the reusable planner has no
-    # output for that configuration.
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && (inputs.extra-targets != '[]' || inputs.targets != '["lint","build","test","audit"]') && needs.route-extra-targets.outputs.on_pool == 'true' && needs.extra-targets-pool.result != 'success' }}
+    if: ${{ !cancelled() && needs.route-extra-targets.outputs.on_pool == 'true' && needs.extra-targets-pool.result != 'success' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
