@@ -1,0 +1,27 @@
+name: Watch self-hosted pool queue
+description: Cancel the workflow run when a self-hosted pool job stays queued past a timeout.
+
+inputs:
+  pool-label:
+    description: Runner label targeted by the self-hosted pool job.
+    required: true
+  timeout-seconds:
+    description: Maximum seconds a pool job may stay queued before cancellation.
+    required: false
+    default: "180"
+  poll-interval-seconds:
+    description: Seconds between GitHub Actions job status checks.
+    required: false
+    default: "15"
+
+runs:
+  using: composite
+  steps:
+    - name: Wait for pool job pickup or cancel stranded run
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        POOL_LABEL: ${{ inputs.pool-label }}
+        TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        POLL_INTERVAL_SECONDS: ${{ inputs.poll-interval-seconds }}
+      run: bash "${GITHUB_ACTION_PATH}/watch.sh"

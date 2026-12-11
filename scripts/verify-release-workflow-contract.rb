@@ -137,6 +137,11 @@ require_value(source_step.dig("env", "RELEASE_ON_MERGE"), "${{ inputs.release-on
 
 plan_runners_job = workflow.dig("jobs", "plan-runners")
 require_value(plan_runners_job.fetch("if"), "${{ needs.source.outputs.enabled == 'true' }}", "release runner routing gate")
+require_value(workflow_inputs.dig("pool-queue-timeout-seconds", "default"), 180, "pool queue timeout default")
+
+watch_build_queue_job = workflow.dig("jobs", "watch-build-queue")
+require_value(watch_build_queue_job.fetch("needs"), ["meta", "plan-runners"], "watch build queue needs")
+require_value(watch_build_queue_job.dig("permissions", "actions"), "write", "watch build queue actions permission")
 
 meta_job = workflow.dig("jobs", "meta")
 require_value(meta_job.fetch("if"), "${{ needs.source.outputs.enabled == 'true' }}", "release metadata gate")

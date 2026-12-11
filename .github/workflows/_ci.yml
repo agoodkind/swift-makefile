@@ -128,6 +128,11 @@ on:
       local-pool-label:
         type: string
         default: agk-local-macos-26
+      # Maximum seconds a self-hosted pool job may stay queued before the
+      # parallel watchdog cancels the run.
+      pool-queue-timeout-seconds:
+        type: number
+        default: 180
     secrets:
       # A repository supplies the certificates its builds use.
       # signing-identity-name selects the certificate for each build.
@@ -372,6 +377,33 @@ jobs:
           local-pool-label: ${{ inputs.local-pool-label }}
           capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
+  # Watches verify-pool when routed to the self-hosted pool and cancels the
+  # run if no pool runner claims the job before pool-queue-timeout-seconds.
+  watch-verify-queue:
+    name: Watch Verify Queue
+    needs: [route-verify, changes]
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-verify.result == 'success' && needs.changes.outputs.run != 'false' && needs.route-verify.outputs.on_pool == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+      - name: Watch pool queue (swift-makefile)
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        uses: ./.github/actions/watch-pool-queue
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+      - name: Watch pool queue
+        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
+        uses: agoodkind/swift-makefile/.github/actions/watch-pool-queue@main
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+
   # verify-pool runs the first attempt on the planned pool or hosted runner.
   # verify-hosted retries failed or cancelled verification on a hosted runner.
   # A pool runner that disconnects mid-job ends as cancelled.
@@ -574,6 +606,33 @@ jobs:
           local-pool-capacity-url: ${{ needs.changes.outputs.run == 'false' && '' || inputs.local-pool-capacity-url }}
           local-pool-label: ${{ inputs.local-pool-label }}
           capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+
+  # Watches extra-targets-pool when routed to the self-hosted pool and cancels
+  # the run if no pool runner claims the job before pool-queue-timeout-seconds.
+  watch-extra-targets-queue:
+    name: Watch Extra Targets Queue
+    needs: [route-extra-targets, changes, verify]
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-extra-targets.result == 'success' && needs.changes.outputs.run != 'false' && needs.route-extra-targets.outputs.on_pool == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+      - name: Watch pool queue (swift-makefile)
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        uses: ./.github/actions/watch-pool-queue
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+      - name: Watch pool queue
+        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
+        uses: agoodkind/swift-makefile/.github/actions/watch-pool-queue@main
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
 
   extra-targets-pool:
     # GitHub Actions evaluates the dynamic name in the checks list when

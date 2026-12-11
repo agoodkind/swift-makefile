@@ -49,6 +49,9 @@ on:
       local-pool-label:
         type: string
         default: agk-local-macos-26
+      pool-queue-timeout-seconds:
+        type: number
+        default: 180
       xcode-version:
         type: string
         default: latest-stable
@@ -233,6 +236,7 @@ jobs:
       contents: read
     outputs:
       build_label: ${{ steps.plan-local.outputs.label || steps.plan-remote.outputs.label }}
+      on_pool: ${{ steps.plan-local.outputs.on_pool || steps.plan-remote.outputs.on_pool }}
     steps:
       - uses: actions/checkout@v7
         if: ${{ github.repository == 'agoodkind/swift-makefile' }}
@@ -365,6 +369,31 @@ jobs:
             printf 'release_tag=%s\n' "${release_tag}"
             printf 'artifact_version=%s\n' "${artifact_version}"
           } >> "${GITHUB_OUTPUT}"
+
+  watch-build-queue:
+    name: Watch Build Queue
+    needs: [meta, plan-runners]
+    if: ${{ !cancelled() && needs.plan-runners.outputs.on_pool == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+      - name: Watch pool queue (swift-makefile)
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        uses: ./.github/actions/watch-pool-queue
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+      - name: Watch pool queue
+        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
+        uses: agoodkind/swift-makefile/.github/actions/watch-pool-queue@main
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
 
   build:
     name: Build
@@ -846,6 +875,31 @@ jobs:
           RELEASE_SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
           SWIFT_MK_DIST_DIR: ${{ inputs.dist-dir }}
         run: make release-publish
+
+  watch-post-publish-queue:
+    name: Watch Post-publish Queue
+    needs: [meta, publish, plan-runners]
+    if: ${{ !cancelled() && !inputs.ephemeral && (inputs.smoke-asset != '' || inputs.post-publish-command != '') && needs.plan-runners.outputs.on_pool == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+      - name: Watch pool queue (swift-makefile)
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        uses: ./.github/actions/watch-pool-queue
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+      - name: Watch pool queue
+        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
+        uses: agoodkind/swift-makefile/.github/actions/watch-pool-queue@main
+        with:
+          pool-label: ${{ inputs.local-pool-label }}
+          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
 
   post-publish:
     name: Post-publish
