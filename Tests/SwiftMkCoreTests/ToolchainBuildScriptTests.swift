@@ -342,6 +342,46 @@ extension ToolchainBuildScriptTests {
       #expect(try harness.buildCount() == 4)
     }
   }
+
+  @Test
+  static func verifiedCiBinaryTakesPrecedenceOverReleaseRecord() throws {
+    try withTemporaryDirectory { directory in
+      let consumerDirectory = directory.appendingPathComponent("consumer", isDirectory: true)
+      let makeDirectory = consumerDirectory.appendingPathComponent(".make", isDirectory: true)
+      let releaseRecord = makeDirectory.appendingPathComponent(".swift-mk-release")
+      try FileManager.default.createDirectory(
+        at: makeDirectory, withIntermediateDirectories: true)
+      try "repo=agoodkind/nonexistent\ntag=0.0.0\n".write(
+        to: releaseRecord, atomically: true, encoding: .utf8)
+
+      let binDirectory = directory.appendingPathComponent("ci-bin", isDirectory: true)
+      try FileManager.default.createDirectory(
+        at: binDirectory, withIntermediateDirectories: true)
+      let binURL = binDirectory.appendingPathComponent("swift-mk")
+      let binaryContents = "#!/usr/bin/env bash\n# verified-ci-binary-marker\nexit 0\n"
+      try binaryContents.write(to: binURL, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: binURL.path)
+
+      let scriptPath = repoRoot().appendingPathComponent("scripts/swift-mk-build.sh").path
+      let command =
+        #"unset SWIFT_MK_BUILD_REPO SWIFT_MK_DEV_DIR; cd "${SWIFT_MK_ROOT}"; bash "${SCRIPT_PATH}" resolve"#
+      let result = Shell.run(
+        "/bin/bash",
+        ["-c", command],
+        environment: [
+          "SCRIPT_PATH": scriptPath,
+          "SWIFT_MK_ROOT": consumerDirectory.path,
+          "SWIFT_MK_BIN": binURL.path,
+          "SWIFT_MK_BIN_VERIFIED": "1",
+        ])
+
+      #expect(result.status == 0, "resolve failed: \(result.stderr)")
+      let actualContents = try String(contentsOf: binURL, encoding: .utf8)
+      #expect(actualContents == binaryContents)
+      #expect(FileManager.default.isExecutableFile(atPath: binURL.path))
+    }
+  }
 }
 
 // MARK: - ScriptFailure

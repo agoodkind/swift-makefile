@@ -647,19 +647,22 @@ swift_mk_resolve_bin() {
     local computed_key
     local stored_key
 
-    # Computing a source key runs `swift --version`. Resolve releases first to
-    # avoid invoking the source-build toolchain.
-    if swift_mk_release_mode; then
-        swift_mk_install_release
-        return
-    fi
-
     output_path=$(swift_mk_output_path)
 
     # CI exports SWIFT_MK_BIN_VERIFIED=1 after it builds or restores the binary
-    # and runs `swift-mk --help`. Reuse that binary without a key check.
-    # SWIFT_MK_BIN is not the signal, because swift.mk sets it on every run.
+    # and runs `swift-mk --help`. Check this before swift_mk_release_mode so a
+    # consumer's .make/.swift-mk-release record cannot overwrite CI's
+    # source-built or verified binary with an older release tag, and skip the
+    # source key check. SWIFT_MK_BIN is not the signal, because swift.mk sets
+    # it on every run.
     if [[ "${SWIFT_MK_BIN_VERIFIED:-}" == "1" && -x "${output_path}" ]]; then
+        return
+    fi
+
+    # Computing a source key runs `swift --version`. Resolve releases before
+    # source builds to avoid invoking the source-build toolchain.
+    if swift_mk_release_mode; then
+        swift_mk_install_release
         return
     fi
 
