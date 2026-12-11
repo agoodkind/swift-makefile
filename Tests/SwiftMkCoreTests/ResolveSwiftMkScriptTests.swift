@@ -35,7 +35,8 @@ enum ResolveSwiftMkScriptTests {
       #expect(defaultResult.status == 0, "stderr: \(defaultResult.stderr)")
 
       let observedScratches = try readLines(at: harness.scratchLog)
-      #expect(observedScratches == [overrideScratch, directory.path + "/default-out/swift-mk-build"])
+      #expect(
+        observedScratches == [overrideScratch, directory.path + "/default-out/swift-mk-build"])
     }
   }
 
