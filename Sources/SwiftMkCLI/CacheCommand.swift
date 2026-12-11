@@ -22,7 +22,7 @@ struct CacheCommand: ParsableCommand {
     abstract: "Emit the CI cache plan and manage the local build caches.",
     subcommands: [
       CachePlanCommand.self, CachePathsCommand.self, CacheInfoCommand.self, CacheCleanCommand.self,
-      CachePruneCommand.self,
+      CachePruneCommand.self, CacheStartCasProxyCommand.self,
     ]
   )
 }
@@ -111,5 +111,20 @@ struct CachePruneCommand: ParsableCommand {
       diagnostics: diagnostics,
       log: Output.log,
       logError: Output.error)
+  }
+}
+
+// MARK: - CacheStartCasProxyCommand
+
+struct CacheStartCasProxyCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "start-cas-proxy",
+    abstract: "Start the local remote-CAS proxy daemon and export its socket to $GITHUB_ENV."
+  )
+
+  func run() throws {
+    Output.info("cache: starting remote CAS proxy")
+    let status = CasProxy.run()
+    if status != 0 { throw ExitCode(status) }
   }
 }
