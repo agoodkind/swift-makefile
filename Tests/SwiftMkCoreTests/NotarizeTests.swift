@@ -162,3 +162,59 @@ enum NotarizeEnvironmentTests {
     }
   }
 }
+
+// MARK: - NotarizeConcurrencyTests
+
+enum NotarizeConcurrencyTests {
+  private actor ConcurrencyTracker {
+    var activeCount = 0
+    var maxActiveCount = 0
+    var completedPaths: [String] = []
+
+    func enter() {
+      activeCount += 1
+      if activeCount > maxActiveCount {
+        maxActiveCount = activeCount
+      }
+    }
+
+    func leave(path: String) {
+      activeCount -= 1
+      completedPaths.append(path)
+    }
+  }
+
+  @Test
+  static func multipleArtifactsExecuteConcurrently() async throws {
+    let tracker = ConcurrencyTracker()
+    let paths = ["/tmp/App-arm64.dmg", "/tmp/App-x86_64.dmg", "/tmp/App-universal.dmg"]
+
+    try await Notarize.notarizeArtifacts(paths: paths) { path in
+      await tracker.enter()
+      try await Task.sleep(for: .milliseconds(80))
+      await tracker.leave(path: path)
+    }
+
+    let maxConcurrency = await tracker.maxActiveCount
+    let completed = await tracker.completedPaths
+    #expect(maxConcurrency >= 2)
+    #expect(Set(completed) == Set(paths))
+  }
+
+  @Test
+  static func multiArtifactFailuresReportDeterministicallyByInputOrder() async {
+    let paths = ["/tmp/first.dmg", "/tmp/second.dmg", "/tmp/third.dmg"]
+
+    await #expect(throws: Notarize.ArtifactFailure.submissionFailed("/tmp/first.dmg")) {
+      try await Notarize.notarizeArtifacts(paths: paths) { path in
+        if path == "/tmp/first.dmg" {
+          try await Task.sleep(for: .milliseconds(80))
+          throw Notarize.ArtifactFailure.submissionFailed(path)
+        }
+        if path == "/tmp/second.dmg" {
+          throw Notarize.ArtifactFailure.stapleFailed(path)
+        }
+      }
+    }
+  }
+}
