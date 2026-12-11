@@ -402,6 +402,15 @@ extension SwiftPMTests {
       let missingSocketRequest = SwiftPM.Request(environment: missingSocketEnv)
       #expect(!SwiftPM.cacheArguments(for: missingSocketRequest).contains("-cas-plugin-path"))
 
+      var overrideEnv = fixture.baseEnvironment
+      overrideEnv["SWIFT_MK_SWIFTPM_CACHE_ARGS"] = "--build-system swiftbuild"
+      let nativeOverrideRequest = SwiftPM.Request(
+        extraArguments: ["--build-system", "native"],
+        environment: overrideEnv)
+      let overrideArgs = SwiftPM.cacheArguments(for: nativeOverrideRequest)
+      #expect(overrideArgs.contains("-cas-plugin-path"))
+      #expect(overrideArgs.contains("-fcas-plugin-path"))
+
       let missingDylibArgs = SwiftPM.compileCacheArguments(
         environment: fixture.baseEnvironment,
         buildSystem: "native",

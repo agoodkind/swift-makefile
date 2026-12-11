@@ -132,7 +132,8 @@ extension SwiftPM {
 
   static func optionValue(_ flag: String, in arguments: [String]) -> String? {
     let prefix = "\(flag)="
-    for (index, argument) in arguments.enumerated() {
+    for index in arguments.indices.reversed() {
+      let argument = arguments[index]
       let rawValue: String
       if argument == flag, index + 1 < arguments.count {
         rawValue = arguments[index + 1]
