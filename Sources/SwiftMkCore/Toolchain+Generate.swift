@@ -47,7 +47,7 @@ extension Toolchain {
       try writeDerivedDataRedirect(workspace: workspace, derivedDataPath: derivedData)
       Output.info("toolchain: Xcode DerivedData -> \(derivedData)")
     } catch {
-      Output.log("toolchain: could not redirect Xcode DerivedData: \(error)")
+      Output.warning("toolchain: could not redirect Xcode DerivedData: \(error)")
     }
   }
 
@@ -61,6 +61,7 @@ extension Toolchain {
     let settingsPath =
       (settingsDir as NSString)
       .appendingPathComponent("WorkspaceSettings.xcsettings")
+    Output.debug("toolchain: writing DerivedData redirect to \(settingsPath)")
     try FileManager.default.createDirectory(
       atPath: settingsDir, withIntermediateDirectories: true)
     let data = try PropertyListSerialization.data(
@@ -98,7 +99,13 @@ extension Toolchain {
   /// emits, or the xcodegen project's embedded `project.xcworkspace`. Entries are sorted
   /// so the choice is deterministic when more than one container is present.
   static func generatedWorkspacePath(generator: Generator, in directory: String) -> String? {
-    let entries = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).sorted()
+    let entries: [String]
+    do {
+      entries = try FileManager.default.contentsOfDirectory(atPath: directory).sorted()
+    } catch {
+      Output.warning("toolchain: could not read directory \(directory): \(error)")
+      return nil
+    }
     switch generator {
     case .tuist:
       guard let workspace = entries.first(where: { $0.hasSuffix(".xcworkspace") }) else {

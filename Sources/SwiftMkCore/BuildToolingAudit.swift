@@ -159,6 +159,8 @@ public enum BuildToolingAudit {
     "Products", ".git",
   ]
 
+  private static let bareTools: Set<String> = ["tuist", "xcodegen", "xcodebuild"]
+
   /// The default codesign scan set: the entry Makefile, the project manifests,
   /// and every script or dev-tool source under Scripts/ and Tools/, skipping
   /// build output and vendored SPM dependency checkouts.
@@ -223,7 +225,6 @@ public enum BuildToolingAudit {
         searchStart = range.upperBound
       }
     }
-    let bareTools: Set<String> = ["tuist", "xcodegen", "xcodebuild"]
     return commandSegments(in: line).contains { segment in
       guard let commandWord = commandWord(in: segment) else {
         return false

@@ -82,7 +82,14 @@ extension Toolchain {
 
   static func tuistBuildPopulated(in directory: String) -> Bool {
     let buildPath = (directory as NSString).appendingPathComponent("Tuist/.build")
-    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: buildPath) else {
+    guard FileManager.default.fileExists(atPath: buildPath) else {
+      return false
+    }
+    let entries: [String]
+    do {
+      entries = try FileManager.default.contentsOfDirectory(atPath: buildPath)
+    } catch {
+      Output.warning("toolchain: could not read \(buildPath): \(error)")
       return false
     }
     return entries.contains { entry in entry != ".swift-mk-tuist-install.sha" }
@@ -90,7 +97,15 @@ extension Toolchain {
 
   private static func readTuistInstallStamp(in directory: String) -> String? {
     let stampPath = (directory as NSString).appendingPathComponent(tuistInstallStampRelativePath)
-    return try? String(contentsOfFile: stampPath, encoding: .utf8)
+    guard FileManager.default.fileExists(atPath: stampPath) else {
+      return nil
+    }
+    do {
+      return try String(contentsOfFile: stampPath, encoding: .utf8)
+    } catch {
+      Output.warning("toolchain: could not read tuist install stamp \(stampPath): \(error)")
+      return nil
+    }
   }
 
   private static func writeTuistInstallStamp(_ stamp: String, in directory: String) {
@@ -103,11 +118,12 @@ extension Toolchain {
     do {
       try stamp.write(to: stampURL, atomically: true, encoding: .utf8)
     } catch {
-      Output.debug("toolchain: could not write tuist install stamp: \(error)")
+      Output.warning("toolchain: could not write tuist install stamp: \(error)")
     }
   }
 
   private static func probedTuistVersion() -> String {
+    Output.debug("toolchain: probing tuist version")
     let result = Shell.run("tuist", ["version"])
     guard result.status == 0 else {
       return ""
@@ -301,7 +317,7 @@ extension Toolchain {
     do {
       try FileManager.default.removeItem(atPath: marker)
     } catch {
-      Output.debug("toolchain: could not remove resolve marker \(marker): \(error)")
+      Output.warning("toolchain: could not remove resolve marker \(marker): \(error)")
     }
   }
 }

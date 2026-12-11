@@ -187,3 +187,91 @@ func preparedBinRequiresSuccessfulResolve() {
 
   #expect(Swiftcheck.preparedBin() == nil)
 }
+
+@Test
+func ruleScopedExclusionDropsOnlyMatchingRuleOnMatchingFile() {
+  let filter = Swiftcheck.ExcludeFilter.parse(
+    #"unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift"#
+  )
+  let unroutedToolchain = Finding(
+    tool: "swiftcheck-extra",
+    ruleId: "unrouted_build_tooling",
+    file: "Sources/SwiftMkCore/Toolchain.swift",
+    line: 10,
+    column: 3,
+    severity: .warning,
+    message: "route build tooling"
+  )
+  let silentTryToolchain = Finding(
+    tool: "swiftcheck-extra",
+    ruleId: "silent_try",
+    file: "Sources/SwiftMkCore/Toolchain.swift",
+    line: 20,
+    column: 3,
+    severity: .warning,
+    message: "handle try"
+  )
+  let missingLogToolchain = Finding(
+    tool: "swiftcheck-extra",
+    ruleId: "missing_boundary_log",
+    file: "Sources/SwiftMkCore/Toolchain.swift",
+    line: 30,
+    column: 3,
+    severity: .warning,
+    message: "log boundary"
+  )
+  let unroutedOther = Finding(
+    tool: "swiftcheck-extra",
+    ruleId: "unrouted_build_tooling",
+    file: "Sources/SwiftMkCore/Other.swift",
+    line: 40,
+    column: 3,
+    severity: .warning,
+    message: "route build tooling"
+  )
+
+  let filtered = filter.filterFindings([
+    unroutedToolchain,
+    silentTryToolchain,
+    missingLogToolchain,
+    unroutedOther,
+  ])
+  #expect(filtered == [silentTryToolchain, missingLogToolchain, unroutedOther])
+}
+
+@Test
+func excludeFilterTargetsDropsWholePathsAndRetainsRuleScopedTargets() {
+  let filter = Swiftcheck.ExcludeFilter.parse(
+    #"Sources/Generated,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift"#
+  )
+  let targets = [
+    "Sources/Generated/Auto.swift",
+    "Sources/SwiftMkCore/Toolchain.swift",
+    "Sources/SwiftMkCore/Other.swift",
+  ]
+  #expect(
+    filter.filterTargets(targets) == [
+      "Sources/SwiftMkCore/Toolchain.swift",
+      "Sources/SwiftMkCore/Other.swift",
+    ])
+}
+
+@Test
+func excludeFilterRenderedLinesDropsMatchingRuleAndRetainsOtherRulesOnSameFile() {
+  let filter = Swiftcheck.ExcludeFilter.parse(
+    #"unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift"#
+  )
+  let context = PathContext(pwd: "/repo/", cwd: "/repo/")
+  let droppedLine =
+    "Sources/SwiftMkCore/Toolchain.swift:10:3: unrouted_build_tooling: direct xcodebuild"
+  let keptSameFileLine =
+    "Sources/SwiftMkCore/Toolchain.swift:20:3: silent_try: handle try explicitly"
+  let keptOtherFileLine =
+    "Sources/SwiftMkCore/Other.swift:30:3: unrouted_build_tooling: direct xcodebuild"
+
+  let filtered = filter.filterRenderedLines(
+    [droppedLine, keptSameFileLine, keptOtherFileLine],
+    context: context
+  )
+  #expect(filtered == [keptSameFileLine, keptOtherFileLine])
+}

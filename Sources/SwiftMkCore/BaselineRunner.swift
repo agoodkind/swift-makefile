@@ -41,13 +41,6 @@ public enum BaselineRunner {
     return true
   }
 
-  private static func swiftcheckExclude() -> String {
-    Text.excludePattern(
-      Env.get("SWIFTCHECK_EXTRA_DEFAULT_EXCLUDE_PATHS"),
-      Env.get("SWIFTCHECK_EXTRA_EXCLUDE_PATHS")
-    )
-  }
-
   static func captureStructuredFindings(
     label: String,
     rawPath: String,
@@ -115,7 +108,7 @@ public enum BaselineRunner {
     Swiftcheck.captureFindings(rawPath: rawPath, findingsPath: findingsPath, context: context)
     return Swiftcheck.structuredFindings(
       rawPath: rawPath,
-      exclude: swiftcheckExclude(),
+      filter: Swiftcheck.ExcludeFilter.fromEnvironment(),
       context: context
     )
   }

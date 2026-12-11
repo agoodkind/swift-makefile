@@ -280,11 +280,9 @@ enum LintPolicy {
     let flags = Env.words(Env.get("SWIFTCHECK_EXTRA_FLAGS"))
     let result = Shell.run(binary, flags + sources)
     Capture.write(result.combined, to: raw)
-    let exclude = Text.excludePattern(
-      Env.get("SWIFTCHECK_EXTRA_DEFAULT_EXCLUDE_PATHS"),
-      Env.get("SWIFTCHECK_EXTRA_EXCLUDE_PATHS"))
+    let filter = Swiftcheck.ExcludeFilter.fromEnvironment()
     let parsedAll = Swiftcheck.parseFindings(rawPath: raw, context: context)
-    let findings = Swiftcheck.structuredFindings(rawPath: raw, exclude: exclude, context: context)
+    let findings = Swiftcheck.structuredFindings(rawPath: raw, filter: filter, context: context)
     if Swiftcheck.isToolFailure(status: result.status, parsedAll: parsedAll) {
       Output.log("swiftcheck-extra: FAILED")
       Output.log("  analyzer exited \(result.status) with no findings")
