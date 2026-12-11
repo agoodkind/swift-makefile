@@ -198,6 +198,7 @@ runs:
       with:
         xcode-version: ${{ inputs.xcode-version }}
         github-token: ${{ github.token }}
+        install-lint-tools: ${{ inputs.gate == 'verify' }}
         cache-profile: ${{ inputs.cache-profile }}
         cache-version: ${{ inputs.cache-version }}
         extra-cache-paths: ${{ inputs.extra-cache-paths }}
@@ -209,6 +210,7 @@ runs:
       with:
         xcode-version: ${{ inputs.xcode-version }}
         github-token: ${{ github.token }}
+        install-lint-tools: ${{ inputs.gate == 'verify' }}
         cache-profile: ${{ inputs.cache-profile }}
         cache-version: ${{ inputs.cache-version }}
         extra-cache-paths: ${{ inputs.extra-cache-paths }}

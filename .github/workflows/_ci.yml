@@ -133,6 +133,11 @@ on:
       pool-queue-timeout-seconds:
         type: number
         default: 180
+      # Allows the Verify gate to run on pushes to the default branch so
+      # compatibility toolchains seed default-branch caches.
+      run-on-default-branch-push:
+        type: boolean
+        default: false
     secrets:
       # A repository supplies the certificates its builds use.
       # signing-identity-name selects the certificate for each build.
@@ -347,7 +352,7 @@ jobs:
   route-verify:
     name: Route Verify Job
     needs: [changes]
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}
+    if: ${{ !cancelled() && (inputs.run-on-default-branch-push || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -414,7 +419,7 @@ jobs:
     # Requiring route-verify success prevents an undefined runs-on value.
     # A routing failure produces a Verify failure instead of an empty runner
     # label.
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-verify.result == 'success' }}
+    if: ${{ !cancelled() && (inputs.run-on-default-branch-push || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-verify.result == 'success' }}
     # A docs-only push with an index-confirmed skip uses Ubuntu to avoid
     # occupying a macOS pool slot.
     runs-on: ${{ needs.changes.outputs.run == 'false' && 'ubuntu-latest' || needs.route-verify.outputs.label }}
@@ -483,7 +488,7 @@ jobs:
     # pool-routed runs. `!= 'success'` covers failed and skipped pool attempts. When
     # the whole run is cancelled by a newer push or the pool watchdog, this job and
     # the aggregators skip so the run cancels cleanly and ci-infra-retry.yml reruns.
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-verify.outputs.on_pool == 'true' && needs.verify-pool.result != 'success' }}
+    if: ${{ !cancelled() && (inputs.run-on-default-branch-push || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-verify.outputs.on_pool == 'true' && needs.verify-pool.result != 'success' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ (inputs.release-dry-run && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') && inputs.release-timeout-minutes || inputs.timeout-minutes }}
     permissions:
@@ -536,11 +541,12 @@ jobs:
 
   verify:
     name: Verify
-    # Verify reports the required check on live runs except default-branch pushes.
+    # Verify reports the required check on live runs except default-branch pushes
+    # unless run-on-default-branch-push is enabled.
     # The !cancelled() guard permits Verify after failed or skipped dependencies.
     # Superseded or watchdog-cancelled runs skip Verify to cancel cleanly.
     # ci-infra-retry.yml can rerun cancelled workflows on hosted runners.
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}
+    if: ${{ !cancelled() && (inputs.run-on-default-branch-push || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}
     needs: [verify-pool, verify-hosted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
