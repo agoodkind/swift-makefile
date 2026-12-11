@@ -373,7 +373,7 @@ jobs:
   watch-build-queue:
     name: Watch Build Queue
     needs: [meta, plan-runners]
-    if: ${{ !cancelled() && needs.plan-runners.outputs.on_pool == 'true' }}
+    if: ${{ needs.plan-runners.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -845,7 +845,7 @@ jobs:
   watch-post-publish-queue:
     name: Watch Post-publish Queue
     needs: [meta, publish, plan-runners]
-    if: ${{ !cancelled() && !inputs.ephemeral && (inputs.smoke-asset != '' || inputs.post-publish-command != '') && needs.plan-runners.outputs.on_pool == 'true' }}
+    if: ${{ !inputs.ephemeral && (inputs.smoke-asset != '' || inputs.post-publish-command != '') && needs.plan-runners.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

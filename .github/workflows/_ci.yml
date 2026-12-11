@@ -381,8 +381,8 @@ jobs:
   # run if no pool runner claims the job before pool-queue-timeout-seconds.
   watch-verify-queue:
     name: Watch Verify Queue
-    needs: [route-verify, changes]
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-verify.result == 'success' && needs.changes.outputs.run != 'false' && needs.route-verify.outputs.on_pool == 'true' }}
+    needs: [route-verify]
+    if: ${{ needs.route-verify.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -609,8 +609,8 @@ jobs:
   # the run if no pool runner claims the job before pool-queue-timeout-seconds.
   watch-extra-targets-queue:
     name: Watch Extra Targets Queue
-    needs: [route-extra-targets, changes, verify]
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) && needs.route-extra-targets.result == 'success' && needs.changes.outputs.run != 'false' && needs.route-extra-targets.outputs.on_pool == 'true' }}
+    needs: [route-extra-targets]
+    if: ${{ needs.route-extra-targets.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
