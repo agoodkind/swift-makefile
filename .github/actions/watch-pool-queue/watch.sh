@@ -36,10 +36,10 @@ parse_iso8601_epoch() {
 fetch_pool_job_summary() {
     gh api --paginate --slurp \
         "repos/${REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-        --jq '
+        | jq -r --arg pool_label "${POOL_LABEL}" '
             [
                 .[].jobs[]
-                | select(any(.labels[]?; ascii_downcase == (env.POOL_LABEL | ascii_downcase)))
+                | select(any(.labels[]?; ascii_downcase == ($pool_label | ascii_downcase)))
             ]
             | {
                 total: length,
