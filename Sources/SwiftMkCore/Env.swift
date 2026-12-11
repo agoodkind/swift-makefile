@@ -21,6 +21,14 @@ public enum Env {
     return value.isEmpty ? fallback : value
   }
 
+  public static func get(_ name: String, in environment: [String: String]) -> String? {
+    if let value = environment[name] {
+      return value.isEmpty ? nil : value
+    }
+    let value = get(name)
+    return value.isEmpty ? nil : value
+  }
+
   /// Word-split on whitespace (approximation of shell word splitting).
   public static func words(_ text: String) -> [String] {
     text.split { $0 == " " || $0 == "\t" || $0 == "\n" }.map(String.init)

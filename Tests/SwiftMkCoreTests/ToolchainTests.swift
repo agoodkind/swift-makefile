@@ -108,8 +108,11 @@ enum ToolchainTests {
     try FileManager.default.createDirectory(
       atPath: resultBundleDirectory, withIntermediateDirectories: true)
     defer {
-      try? FileManager.default.removeItem(
-        atPath: resultBundleDirectory)
+      do {
+        try FileManager.default.removeItem(atPath: resultBundleDirectory)
+      } catch {
+        Output.warning("cleanup failed: \(error.localizedDescription)")
+      }
     }
     try run(resultBundleDirectory)
   }
@@ -420,13 +423,9 @@ enum ToolchainGuiDerivedDataTests {
         workspace
         + "/xcuserdata/\(NSUserName()).xcuserdatad/WorkspaceSettings.xcsettings"
       let data = try #require(FileManager.default.contents(atPath: settingsPath))
-      let plist =
-        try PropertyListSerialization.propertyList(
-          from: data,
-          options: [],
-          format: nil) as? [String: Any]
-      #expect(plist?["DerivedDataLocationStyle"] as? String == "AbsolutePath")
-      #expect(plist?["DerivedDataCustomLocation"] as? String == "/abs/.derived-data")
+      let plist = try PropertyListDecoder().decode([String: String].self, from: data)
+      #expect(plist["DerivedDataLocationStyle"] == "AbsolutePath")
+      #expect(plist["DerivedDataCustomLocation"] == "/abs/.derived-data")
     }
   }
 
@@ -448,7 +447,13 @@ enum ToolchainGuiDerivedDataTests {
     let dir = NSTemporaryDirectory() + "swiftmk-gui-dd-" + UUID().uuidString
     try FileManager.default.createDirectory(
       atPath: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: dir) }
+    defer {
+      do {
+        try FileManager.default.removeItem(atPath: dir)
+      } catch {
+        Output.warning("cleanup failed: \(error.localizedDescription)")
+      }
+    }
     try run(dir)
   }
 }

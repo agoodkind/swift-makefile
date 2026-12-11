@@ -101,11 +101,11 @@ swift_mk_pool_cache_args() {
     local swiftpm_cache_path
 
     package_path="$1"
-    pool_cache_root="/Volumes/My Shared Files/cache"
+    pool_cache_root="${SWIFT_MK_POOL_CACHE_ROOT:-}"
     if [[ "${SWIFT_MK_POOL:-}" != "1" ]]; then
         return
     fi
-    if [[ ! -d "${pool_cache_root}" ]]; then
+    if [[ -z "${pool_cache_root}" || ! -d "${pool_cache_root}" ]]; then
         return
     fi
 
@@ -148,10 +148,15 @@ swift_mk_build_from_repo() {
     # produces a key mismatch on the next resolve, and the binary is rebuilt.
     content_key=$(swift_mk_content_key "${package_path}")
     mkdir -p "$(dirname "${output_path}")"
-    # The scratch directory is under the .make of the consumer. In dev-dir mode
-    # every consumer builds one swift-makefile checkout, and a build into the
-    # .build of that checkout would wait on one SwiftPM lock.
-    scratch_path="$(dirname "${output_path}")/swift-mk-build"
+    # The scratch directory defaults under the .make directory of the consumer
+    # so concurrent builds in dev-dir mode do not contend on one SwiftPM lock.
+    # Callers can override it with SWIFT_MK_BUILD_SCRATCH_PATH to keep build
+    # intermediates out of cached toolchain directories.
+    if [[ -n "${SWIFT_MK_BUILD_SCRATCH_PATH:-}" ]]; then
+        scratch_path="${SWIFT_MK_BUILD_SCRATCH_PATH}"
+    else
+        scratch_path="$(dirname "${output_path}")/swift-mk-build"
+    fi
     pool_cache_args=()
     while IFS= read -r arg; do
         pool_cache_args+=("${arg}")

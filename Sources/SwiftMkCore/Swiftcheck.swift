@@ -195,23 +195,19 @@ public enum Swiftcheck {
       return
     }
     let flags = Env.words(Env.get("SWIFTCHECK_EXTRA_FLAGS"))
-    let exclude = Text.excludePattern(
-      Env.get("SWIFTCHECK_EXTRA_DEFAULT_EXCLUDE_PATHS"),
-      Env.get("SWIFTCHECK_EXTRA_EXCLUDE_PATHS")
-    )
+    let filter = ExcludeFilter.fromEnvironment()
     // Drop excluded and git-ignored paths so generated or untracked files are
     // never analyzed.
     let targets = Lint.dropGitIgnored(
-      Text.filterExclude(
-        Env.words(Env.get("SWIFTCHECK_EXTRA_TARGETS", "Sources Tests Package.swift")),
-        exclude
+      filter.filterTargets(
+        Env.words(Env.get("SWIFTCHECK_EXTRA_TARGETS", "Sources Tests Package.swift"))
       )
     )
     let result = Shell.run(binary, flags + targets)
     GateStatus.last = result.status
     Capture.write(result.combined, to: rawPath)
     let normalized = Text.readLines(rawPath).map { Findings.normalizePath($0, context) }
-    let excluded = Text.filterExclude(normalized, exclude)
+    let excluded = filter.filterRenderedLines(normalized, context: context)
     do {
       try Text.writeLines(Text.sortedUnique(excluded), to: findingsPath)
     } catch {
@@ -219,7 +215,7 @@ public enum Swiftcheck {
     }
   }
 
-  private static func parseFindingLine(_ line: String, context: PathContext) -> Finding? {
+  static func parseFindingLine(_ line: String, context: PathContext) -> Finding? {
     guard let locationRange = line.firstRange(of: locationPattern) else {
       return nil
     }
@@ -258,11 +254,6 @@ public enum Swiftcheck {
     )
   }
 
-  private static func applyExclude(_ findings: [Finding], exclude: String) -> [Finding] {
-    let includedFiles = Set(Text.filterExclude(findings.map(\.file), exclude))
-    return findings.filter { includedFiles.contains($0.file) }
-  }
-
   private static func dropGitIgnored(_ findings: [Finding]) -> [Finding] {
     let files = Set(findings.map(\.file).filter { !$0.isEmpty })
     let keptFiles = Set(Lint.dropGitIgnored(Array(files)))
@@ -271,12 +262,18 @@ public enum Swiftcheck {
 
   static func structuredFindings(
     rawPath: String,
+    filter: ExcludeFilter,
+    context: PathContext
+  ) -> [Finding] {
+    dropGitIgnored(filter.filterFindings(parseFindings(rawPath: rawPath, context: context)))
+  }
+
+  static func structuredFindings(
+    rawPath: String,
     exclude: String,
     context: PathContext
   ) -> [Finding] {
-    let parsed = parseFindings(rawPath: rawPath, context: context)
-    let excluded = applyExclude(parsed, exclude: exclude)
-    return dropGitIgnored(excluded)
+    structuredFindings(rawPath: rawPath, filter: ExcludeFilter.parse(exclude), context: context)
   }
 
   static func parseFindings(rawPath: String, context: PathContext) -> [Finding] {
@@ -293,13 +290,10 @@ public enum Swiftcheck {
     Output.debug("swiftcheck-extra: running gate")
     let raw = ".make/swiftcheck-extra.raw.out"
     let findings = ".make/swiftcheck-extra.out"
-    let exclude = Text.excludePattern(
-      Env.get("SWIFTCHECK_EXTRA_DEFAULT_EXCLUDE_PATHS"),
-      Env.get("SWIFTCHECK_EXTRA_EXCLUDE_PATHS")
-    )
+    let filter = ExcludeFilter.fromEnvironment()
     captureFindings(rawPath: raw, findingsPath: findings, context: context)
     let parsedAll = parseFindings(rawPath: raw, context: context)
-    let parsedFindings = structuredFindings(rawPath: raw, exclude: exclude, context: context)
+    let parsedFindings = structuredFindings(rawPath: raw, filter: filter, context: context)
     let status = GateStatus.last
     if !StructuredGate.run(
       gateName: "swiftcheck-extra",

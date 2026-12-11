@@ -244,7 +244,8 @@ public enum Notarize {
     return found.sorted()
   }
 
-  /// Notarize and staple every artifact. Fails loud on the first failure.
+  /// Notarize and staple every artifact. Parallelizes across multiple
+  /// artifacts and reports failures in deterministic input order.
   public static func run(paths: [String]) -> Bool {
     guard !paths.isEmpty else {
       Output.error("notarize: no artifacts given")
@@ -258,13 +259,81 @@ public enum Notarize {
         Output.error("notarize: missing artifact \(path)")
         return false
       }
-      guard submit(artifact: path, credentials: credentials) else {  // gitleaks:allow
-        return false
+    }
+    do {
+      try notarizeArtifacts(paths: paths) { path in
+        try processArtifact(path, credentials: credentials)  // gitleaks:allow
       }
-      guard staple(artifact: path) else {
-        return false
+      return true
+    } catch {
+      Output.error("notarize: artifact batch failed: \(error)")
+      return false
+    }
+  }
+}
+
+// MARK: - Concurrent notarization
+
+extension Notarize {
+  enum ArtifactFailure: Error, Equatable, Sendable {
+    case submissionFailed(String)
+    case stapleFailed(String)
+  }
+
+  private final class FailureSlots: @unchecked Sendable {
+    private let lock = NSLock()
+    private var errors: [Error?]
+
+    init(count: Int) {
+      errors = [Error?](repeating: nil, count: count)
+    }
+
+    func record(_ error: Error, at index: Int) {
+      lock.lock()
+      errors[index] = error
+      lock.unlock()
+    }
+
+    var firstError: Error? {
+      lock.lock()
+      defer { lock.unlock() }
+      for error in errors {
+        if let error {
+          return error
+        }
+      }
+      return nil
+    }
+  }
+
+  static func processArtifact(
+    _ path: String,
+    credentials: Credentials  // gitleaks:allow
+  ) throws {
+    guard submit(artifact: path, credentials: credentials) else {  // gitleaks:allow
+      throw ArtifactFailure.submissionFailed(path)
+    }
+    guard staple(artifact: path) else {
+      throw ArtifactFailure.stapleFailed(path)
+    }
+  }
+
+  /// Executes `worker` concurrently across `paths`, collecting outcomes and
+  /// throwing the lowest-index error so multi-artifact error reporting stays deterministic.
+  static func notarizeArtifacts(
+    paths: [String],
+    worker: @Sendable (String) throws -> Void
+  ) throws {
+    let failures = FailureSlots(count: paths.count)
+    withoutActuallyEscaping(worker) { escapingWorker in
+      DispatchQueue.concurrentPerform(iterations: paths.count) { index in
+        if case .failure(let error) = Result(catching: { try escapingWorker(paths[index]) }) {
+          failures.record(error, at: index)
+        }
       }
     }
-    return true
+    if let firstError = failures.firstError {
+      throw firstError
+    }
   }
 }

@@ -162,3 +162,74 @@ enum NotarizeEnvironmentTests {
     }
   }
 }
+
+// MARK: - NotarizeConcurrencyTests
+
+enum NotarizeConcurrencyTests {
+  private final class ConcurrencyTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var activeCount = 0
+    private var recordedMaxActiveCount = 0
+    private var recordedCompletedPaths: [String] = []
+
+    var maxActiveCount: Int {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedMaxActiveCount
+    }
+
+    var completedPaths: [String] {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedCompletedPaths
+    }
+
+    func enter() {
+      lock.lock()
+      activeCount += 1
+      if activeCount > recordedMaxActiveCount {
+        recordedMaxActiveCount = activeCount
+      }
+      lock.unlock()
+    }
+
+    func leave(path: String) {
+      lock.lock()
+      activeCount -= 1
+      recordedCompletedPaths.append(path)
+      lock.unlock()
+    }
+  }
+
+  @Test
+  static func multipleArtifactsExecuteConcurrently() throws {
+    let tracker = ConcurrencyTracker()
+    let paths = ["/tmp/App-arm64.dmg", "/tmp/App-x86_64.dmg", "/tmp/App-universal.dmg"]
+
+    try Notarize.notarizeArtifacts(paths: paths) { path in
+      tracker.enter()
+      Thread.sleep(forTimeInterval: 0.08)
+      tracker.leave(path: path)
+    }
+
+    #expect(tracker.maxActiveCount >= 2)
+    #expect(Set(tracker.completedPaths) == Set(paths))
+  }
+
+  @Test
+  static func multiArtifactFailuresReportDeterministicallyByInputOrder() {
+    let paths = ["/tmp/first.dmg", "/tmp/second.dmg", "/tmp/third.dmg"]
+
+    #expect(throws: Notarize.ArtifactFailure.submissionFailed("/tmp/first.dmg")) {
+      try Notarize.notarizeArtifacts(paths: paths) { path in
+        if path == "/tmp/first.dmg" {
+          Thread.sleep(forTimeInterval: 0.08)
+          throw Notarize.ArtifactFailure.submissionFailed(path)
+        }
+        if path == "/tmp/second.dmg" {
+          throw Notarize.ArtifactFailure.stapleFailed(path)
+        }
+      }
+    }
+  }
+}

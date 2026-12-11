@@ -190,6 +190,7 @@ public enum Toolchain {
       return refusal
     }
     let actions = clean ? ["clean", "build"] : ["build"]
+    Output.info("toolchain: xcodebuild \(actions.joined(separator: " ")) -> \(logPath)")
     guard ToolchainPrebuild.run() else {
       return prebuildFailureStatus
     }
@@ -204,7 +205,9 @@ public enum Toolchain {
   // MARK: Read-only toolchain queries
 
   public static func version() -> String {
+    Output.debug("toolchain: reading tool versions")
     func line(_ tool: String, _ arguments: [String]) -> String {
+      Output.debug("toolchain: probing \(tool) version")
       let result = Shell.run(tool, arguments)
       return result.status == 0
         ? result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -218,6 +221,7 @@ public enum Toolchain {
   }
 
   public static func listSchemes(container: String, isWorkspace: Bool) -> Shell.Result {
+    Output.debug("toolchain: listing schemes for \(container)")
     let flag = isWorkspace ? "-workspace" : "-project"
     return Shell.run("xcodebuild", ["-list", "-json", flag, container])
   }
@@ -226,6 +230,7 @@ public enum Toolchain {
   public static func showBuildSettings(
     workspace: String, scheme: String, configuration: String? = nil
   ) -> Shell.Result {
+    Output.debug("toolchain: reading build settings for scheme \(scheme)")
     var arguments = ["-showBuildSettings", "-workspace", workspace, "-scheme", scheme]
     if let configuration {
       arguments.append(contentsOf: ["-configuration", configuration])
@@ -238,6 +243,7 @@ public enum Toolchain {
   public static func showDestinations(
     container: String, isWorkspace: Bool, scheme: String
   ) -> Shell.Result {
+    Output.debug("toolchain: reading destinations for scheme \(scheme)")
     let containerFlag = isWorkspace ? "-workspace" : "-project"
     return Shell.run(
       "xcodebuild",
@@ -334,14 +340,12 @@ public enum Toolchain {
       return true
     } catch {
       let nsError = error as NSError
-      if nsError.domain == NSCocoaErrorDomain,
-        nsError.code == CocoaError.Code.fileNoSuchFile.rawValue
-      {
-        return true
-      }
-      if nsError.domain == NSPOSIXErrorDomain,
-        nsError.code == Int(ENOENT)
-      {
+      let isMissingCocoa =
+        nsError.domain == NSCocoaErrorDomain
+        && nsError.code == CocoaError.Code.fileNoSuchFile.rawValue
+      let isMissingPosix =
+        nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT)
+      if isMissingCocoa || isMissingPosix {
         return true
       }
       Output.error("toolchain: could not remove result bundle \(path): \(error)")
@@ -350,14 +354,7 @@ public enum Toolchain {
   }
 
   private static func settingArguments(_ settings: [String: String]) -> [String] {
-    var result: [String] = []
-    for key in settings.keys.sorted() {
-      guard let value = settings[key] else {
-        continue
-      }
-      result.append("\(key)=\(value)")
-    }
-    return result
+    settings.keys.sorted().compactMap { key in settings[key].map { "\(key)=\($0)" } }
   }
 }
 
@@ -413,7 +410,7 @@ extension Toolchain {
     honorDisableToken: Bool = true,
     environment: [String: String] = [:]
   ) -> String? {
-    let raw = (environment[envName] ?? Env.get(envName))
+    let raw = (Env.get(envName, in: environment) ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let isDisableToken = sharedCacheDisableTokens.contains(raw.lowercased())
     if isDisableToken, honorDisableToken {
@@ -424,6 +421,19 @@ extension Toolchain {
         .appendingPathComponent(defaultSubdirectory).path
     }
     return raw
+  }
+
+  /// Returns `SWIFT_MK_CAS_REMOTE_SERVICE_PATH` when set to an existing path.
+  static func resolvedRemoteCASServicePath(environment: [String: String] = [:]) -> String? {
+    guard
+      let raw = Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", in: environment)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      !raw.isEmpty,
+      !sharedCacheDisableTokens.contains(raw.lowercased())
+    else {
+      return nil
+    }
+    return FileManager.default.fileExists(atPath: raw) ? raw : nil
   }
 
   static func poolLocalCachePath(_ subdirectory: String) -> String {
@@ -468,7 +478,7 @@ extension Toolchain {
   private static func defaultSharedCacheRoot(environment: [String: String] = [:]) -> URL {
     // The cache plan also reads $HOME. The account home is the fallback when HOME
     // is unset.
-    let home = environment["HOME"] ?? Env.get("HOME")
+    let home = Env.get("HOME", in: environment) ?? ""
     let base =
       home.isEmpty
       ? FileManager.default.homeDirectoryForCurrentUser
@@ -493,6 +503,7 @@ extension Toolchain {
   private static func probedToolVersion(
     _ command: String, _ arguments: [String], fallback: String
   ) -> String {
+    Output.debug("toolchain: running \(command) \(arguments.joined(separator: " "))")
     let result = Shell.run(command, arguments)
     let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     if result.status != 0 || trimmed.isEmpty {

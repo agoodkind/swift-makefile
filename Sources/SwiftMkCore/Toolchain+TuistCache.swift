@@ -82,7 +82,14 @@ extension Toolchain {
 
   static func tuistBuildPopulated(in directory: String) -> Bool {
     let buildPath = (directory as NSString).appendingPathComponent("Tuist/.build")
-    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: buildPath) else {
+    guard FileManager.default.fileExists(atPath: buildPath) else {
+      return false
+    }
+    let entries: [String]
+    do {
+      entries = try FileManager.default.contentsOfDirectory(atPath: buildPath)
+    } catch {
+      Output.warning("toolchain: could not read \(buildPath): \(error)")
       return false
     }
     return entries.contains { entry in entry != ".swift-mk-tuist-install.sha" }
@@ -90,7 +97,15 @@ extension Toolchain {
 
   private static func readTuistInstallStamp(in directory: String) -> String? {
     let stampPath = (directory as NSString).appendingPathComponent(tuistInstallStampRelativePath)
-    return try? String(contentsOfFile: stampPath, encoding: .utf8)
+    guard FileManager.default.fileExists(atPath: stampPath) else {
+      return nil
+    }
+    do {
+      return try String(contentsOfFile: stampPath, encoding: .utf8)
+    } catch {
+      Output.warning("toolchain: could not read tuist install stamp \(stampPath): \(error)")
+      return nil
+    }
   }
 
   private static func writeTuistInstallStamp(_ stamp: String, in directory: String) {
@@ -103,11 +118,12 @@ extension Toolchain {
     do {
       try stamp.write(to: stampURL, atomically: true, encoding: .utf8)
     } catch {
-      Output.debug("toolchain: could not write tuist install stamp: \(error)")
+      Output.warning("toolchain: could not write tuist install stamp: \(error)")
     }
   }
 
   private static func probedTuistVersion() -> String {
+    Output.debug("toolchain: probing tuist version")
     let result = Shell.run("tuist", ["version"])
     guard result.status == 0 else {
       return ""
@@ -115,20 +131,67 @@ extension Toolchain {
     return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  private static let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
+
   /// Inject `SWIFT_MK_XCODEBUILD_ARGS` unless the request already configures
-  /// `COMPILATION_CACHE_ENABLE_CACHING`, so every `toolchain build` / `test`
-  /// caller inherits Xcode CAS and prefix mapping without duplicating flags.
+  /// `COMPILATION_CACHE_ENABLE_CACHING`, and append remote CAS plugin settings
+  /// when `SWIFT_MK_CAS_REMOTE_SERVICE_PATH` points to an existing path and
+  /// caching is not explicitly disabled on the request.
   static func xcodeCompilationCacheArguments(for request: Request) -> [String] {
-    let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
-    let alreadyConfigured =
-      request.extraSettings.keys.contains { key in key.uppercased() == cacheSettingKey }
-      || request.extraArguments.contains { token in
-        token.uppercased().hasPrefix(cacheSettingKey + "=")
-      }
-    if alreadyConfigured {
+    let existingCacheValue = settingValue(forKey: cacheSettingKey, in: request)
+    if let existingCacheValue, isDisabledSettingValue(existingCacheValue) {
       return []
     }
-    return Env.words(Env.get("SWIFT_MK_XCODEBUILD_ARGS"))
+    var args: [String] = []
+    if existingCacheValue == nil {
+      args.append(contentsOf: Env.words(Env.get("SWIFT_MK_XCODEBUILD_ARGS")))
+    }
+    args.append(contentsOf: remoteCompilationCacheArguments(for: request, existingArguments: args))
+    return args
+  }
+
+  private static func remoteCompilationCacheArguments(
+    for request: Request,
+    existingArguments: [String]
+  ) -> [String] {
+    guard let servicePath = resolvedRemoteCASServicePath() else {
+      return []
+    }
+    let settings = [
+      (cacheSettingKey, "YES"),
+      ("COMPILATION_CACHE_ENABLE_PLUGIN", "YES"),
+      ("COMPILATION_CACHE_REMOTE_SERVICE_PATH", servicePath),
+    ]
+    var args: [String] = []
+    for (key, value) in settings
+    where settingValue(forKey: key, in: request, extraTokens: existingArguments) == nil {
+      args.append("\(key)=\(value)")
+    }
+    return args
+  }
+
+  private static func settingValue(
+    forKey key: String,
+    in request: Request,
+    extraTokens: [String] = []
+  ) -> String? {
+    let upperKey = key.uppercased()
+    for (settingKey, settingValue) in request.extraSettings
+    where settingKey.uppercased() == upperKey {
+      return settingValue
+    }
+    let prefix = upperKey + "="
+    for token in request.extraArguments + extraTokens where token.uppercased().hasPrefix(prefix) {
+      return String(token.dropFirst(prefix.count))
+    }
+    return nil
+  }
+
+  private static func isDisabledSettingValue(_ value: String) -> Bool {
+    let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return normalized == "no"
+      || normalized == "false"
+      || Toolchain.sharedCacheDisableTokens.contains(normalized)
   }
 
   /// Run a `tuist` dependency-resolution command, isolating and self-healing the
@@ -254,7 +317,7 @@ extension Toolchain {
     do {
       try FileManager.default.removeItem(atPath: marker)
     } catch {
-      Output.debug("toolchain: could not remove resolve marker \(marker): \(error)")
+      Output.warning("toolchain: could not remove resolve marker \(marker): \(error)")
     }
   }
 }

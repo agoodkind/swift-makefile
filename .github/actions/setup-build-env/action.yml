@@ -47,6 +47,16 @@ inputs:
       only the compiling gates (build, test, lint-deadcode) restore and save it.
     required: false
     default: ""
+  local-pool-capacity-url:
+    description: >-
+      Pool capacity endpoint used to derive the remote CAS broker origin on
+      hosted runners.
+    required: false
+    default: ""
+  capacity-token:
+    description: Bearer token for authenticating against the remote CAS broker.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -182,6 +192,7 @@ runs:
         mkdir -p "${pool_local_cache}" "${spm_cache}" "${tuist_spm_cache}"
         {
             printf 'SWIFT_MK_POOL=1\n'
+            printf 'SWIFT_MK_POOL_CACHE_ROOT=%s\n' "${POOL_CACHE_ROOT}"
             printf 'SWIFT_MK_POOL_LOCAL_CACHE=%s\n' "${pool_local_cache}"
             printf 'SWIFT_MK_SPM_CACHE=%s\n' "${spm_cache}"
             printf 'SWIFT_MK_TUIST_SPM_CACHE=%s\n' "${tuist_spm_cache}"
@@ -262,91 +273,16 @@ runs:
         DEPENDENCY_HASH: ${{ steps.dependency-hash.outputs.value }}
         BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'swiftcheck/Package.swift', 'swiftcheck/Package.resolved', 'project.yml', 'Makefile') }}
         EXTRA_CACHE_PATHS: ${{ inputs.extra-cache-paths }}
-      run: |
-        set -euo pipefail
-        build_script="${SWIFT_MK_SRC}/scripts/swift-mk-build.sh"
-        if [ "${SWIFT_MK_POOL:-}" = "1" ]; then
-            bin="${HOME}/.swift-mk-ci-toolchain/${SWIFT_MK_SRC_HASH}/swift-mk"
-        else
-            bin="${HOME}/.swift-mk-ci-toolchain/swift-mk"
-        fi
+      run: bash "${GITHUB_ACTION_PATH}/resolve-swift-mk.sh"
 
-        resign_bin() {
-            xattr -c "${bin}" 2>/dev/null || true
-            codesign --force --sign - "${bin}" >/dev/null 2>&1 || true
-        }
-
-        probe_bin() {
-            "${bin}" --help >/dev/null 2>&1
-        }
-
-        try_verify_release() {
-            [ -x "${bin}" ] && [ -f "${bin}.release-tag" ] \
-                && SWIFT_MK_BIN="${bin}" bash "${build_script}" verify-release-bin
-        }
-
-        try_install_ci_release() {
-            if [ "${GITHUB_REPOSITORY:-}" = "agoodkind/swift-makefile" ]; then
-                return 1
-            fi
-            SWIFT_MK_BIN="${bin}" \
-                SWIFT_MK_API_REPO="${GITHUB_ACTION_REPOSITORY:-agoodkind/swift-makefile}" \
-                SWIFT_MK_ACTION_REF="${GITHUB_ACTION_REF:-main}" \
-                bash "${build_script}" install-ci-release
-        }
-
-        build_from_source() {
-            mkdir -p "$(dirname "${bin}")"
-            SWIFT_MK_BIN="${bin}" SWIFT_MK_BUILD_REPO="${SWIFT_MK_SRC}" \
-                bash "${build_script}" resolve
-            resign_bin
-        }
-
-        resolve_hosted() {
-            if [ "${TOOLCHAIN_CACHE_HIT}" = "true" ] && [ -x "${bin}" ]; then
-                if [ -f "${bin}.release-tag" ]; then
-                    if try_verify_release; then
-                        return 0
-                    fi
-                else
-                    build_from_source
-                    if probe_bin; then
-                        return 0
-                    fi
-                    echo "cached swift-mk failed to launch; rebuilding"
-                fi
-            fi
-
-            rm -rf "${HOME}/.swift-mk-ci-toolchain"
-            if try_install_ci_release; then
-                return 0
-            fi
-            build_from_source
-        }
-
-        resolve_pool() {
-            if try_verify_release || try_install_ci_release; then
-                return 0
-            fi
-            build_from_source
-            if ! probe_bin; then
-                echo "pooled swift-mk failed to launch; rebuilding"
-                rm -f "${bin}"
-                build_from_source
-            fi
-        }
-
-        if [ "${SWIFT_MK_POOL:-}" = "1" ]; then
-            resolve_pool
-        else
-            resolve_hosted
-        fi
-
-        "${bin}" cache plan
-        {
-            printf 'SWIFT_MK_BIN=%s\n' "${bin}"
-            printf 'SWIFT_MK_BIN_VERIFIED=1\n'
-        } >> "${GITHUB_ENV}"
+    - name: Start remote CAS proxy
+      shell: bash
+      env:
+        CACHE_PROFILE: ${{ inputs.cache-profile }}
+        LOCAL_POOL_CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
+        CAPACITY_TOKEN: ${{ inputs.capacity-token }}
+        IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
+      run: '"${SWIFT_MK_BIN}" cache start-cas-proxy'
 
     - name: Restore dependency cache
       if: steps.cache-plan.outputs.dependency-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'

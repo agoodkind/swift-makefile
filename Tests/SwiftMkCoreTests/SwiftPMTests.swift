@@ -74,17 +74,23 @@ enum SwiftPMTests {
     let priorPath = getenv("SWIFT_MK_SWIFTPM_CACHE_PATH").map { String(cString: $0) }
     let priorDiag = getenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS").map { String(cString: $0) }
     let priorArgs = getenv("SWIFT_MK_SWIFTPM_CACHE_ARGS").map { String(cString: $0) }
+    let priorRemoteCAS = getenv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH").map { String(cString: $0) }
+    let priorRemoteToggle = getenv("SWIFT_MK_SWIFTPM_REMOTE_CAS").map { String(cString: $0) }
     setenv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", "YES", 1)
     setenv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", "NO", 1)
     setenv("SWIFT_MK_SWIFTPM_CACHE_PATH", "/tmp/x", 1)
     unsetenv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS")
     unsetenv("SWIFT_MK_SWIFTPM_CACHE_ARGS")
+    unsetenv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH")
+    unsetenv("SWIFT_MK_SWIFTPM_REMOTE_CAS")
     defer {
       restoreEnv("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED", priorEnabled)
       restoreEnv("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", priorCxxEnabled)
       restoreEnv("SWIFT_MK_SWIFTPM_CACHE_PATH", priorPath)
       restoreEnv("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", priorDiag)
       restoreEnv("SWIFT_MK_SWIFTPM_CACHE_ARGS", priorArgs)
+      restoreEnv("SWIFT_MK_CAS_REMOTE_SERVICE_PATH", priorRemoteCAS)
+      restoreEnv("SWIFT_MK_SWIFTPM_REMOTE_CAS", priorRemoteToggle)
     }
     let args = SwiftPM.cacheArguments()
     var expected = [
@@ -301,5 +307,115 @@ enum SwiftPMTests {
       SwiftPM.executablePath(binPath: "/x/.build/debug", product: "Tool") == "/x/.build/debug/Tool")
     #expect(SwiftPM.executablePath(binPath: nil, product: "Tool") == nil)
     #expect(SwiftPM.executablePath(binPath: "/x/.build/debug", product: nil) == nil)
+  }
+}
+
+// MARK: - SwiftPM Remote CAS Tests
+
+extension SwiftPMTests {
+  private struct RemoteCASFixture {
+    let tempRoot: URL
+    let developerDir: URL
+    let pluginFile: URL
+    let socketFile: URL
+    let baseEnvironment: [String: String]
+  }
+
+  private static func withRemoteCASFixture(_ body: (RemoteCASFixture) throws -> Void) throws {
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "swift-mk-swiftpm-cas-\(UUID().uuidString)", isDirectory: true)
+    let developerDir = tempRoot.appendingPathComponent("dev", isDirectory: true)
+    let libDir = developerDir.appendingPathComponent("usr/lib", isDirectory: true)
+    let pluginFile = libDir.appendingPathComponent("libToolchainCASPlugin.dylib")
+    let socketFile = tempRoot.appendingPathComponent("cas.sock")
+    try FileManager.default.createDirectory(at: libDir, withIntermediateDirectories: true)
+    try Data().write(to: pluginFile)
+    try Data().write(to: socketFile)
+    defer {
+      let removal = Result { try FileManager.default.removeItem(at: tempRoot) }
+      if case .failure(let error) = removal {
+        Issue.record("could not remove temp dir \(tempRoot.path): \(error)")
+      }
+    }
+    let baseEnvironment: [String: String] = [
+      "SWIFT_MK_SWIFTPM_CACHE_ARGS": "",
+      "SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED": "YES",
+      "SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED": "YES",
+      "SWIFT_MK_SWIFTPM_CACHE_PATH": "/tmp/local-cas",
+      "SWIFT_MK_CAS_REMOTE_SERVICE_PATH": socketFile.path,
+      "DEVELOPER_DIR": developerDir.path,
+      "SWIFT_MK_SWIFTPM_REMOTE_CAS": "",
+    ]
+    try body(
+      RemoteCASFixture(
+        tempRoot: tempRoot,
+        developerDir: developerDir,
+        pluginFile: pluginFile,
+        socketFile: socketFile,
+        baseEnvironment: baseEnvironment))
+  }
+
+  @Test
+  static func remoteCASPluginFlagsAppendedForNativeAndOmittedForSwiftbuild() throws {
+    try withRemoteCASFixture { fixture in
+      let nativeRequest = SwiftPM.Request(environment: fixture.baseEnvironment)
+      let nativeArgs = SwiftPM.cacheArguments(for: nativeRequest)
+      #expect(nativeArgs.contains("-cas-plugin-path"))
+      #expect(nativeArgs.contains(fixture.pluginFile.path))
+      #expect(nativeArgs.contains("remote-service-path=\(fixture.socketFile.path)"))
+      #expect(nativeArgs.contains("-fcas-plugin-path"))
+      #expect(nativeArgs.contains("-fcas-plugin-option"))
+
+      var swiftbuildEnv = fixture.baseEnvironment
+      swiftbuildEnv["SWIFT_MK_SWIFTPM_REMOTE_CAS"] = "1"
+      let swiftbuildRequest = SwiftPM.Request(
+        extraArguments: ["--build-system", "swiftbuild"],
+        environment: swiftbuildEnv)
+      let swiftbuildArgs = SwiftPM.cacheArguments(for: swiftbuildRequest)
+      #expect(!swiftbuildArgs.contains("-cas-plugin-path"))
+      #expect(!swiftbuildArgs.contains("-fcas-plugin-path"))
+      #expect(!swiftbuildArgs.contains("--build-system"))
+    }
+  }
+
+  @Test
+  static func remoteCASPluginFlagsHonorToggleAndRequireExistingPaths() throws {
+    try withRemoteCASFixture { fixture in
+      let bareWithoutToggle = SwiftPM.compileCacheArguments(
+        environment: fixture.baseEnvironment,
+        buildSystem: nil,
+        developerDir: fixture.developerDir.path)
+      #expect(!bareWithoutToggle.contains("-cas-plugin-path"))
+
+      var toggleEnv = fixture.baseEnvironment
+      toggleEnv["SWIFT_MK_SWIFTPM_REMOTE_CAS"] = "1"
+      let bareWithToggle = SwiftPM.compileCacheArguments(
+        environment: toggleEnv,
+        buildSystem: nil,
+        developerDir: fixture.developerDir.path)
+      #expect(bareWithToggle.contains("-cas-plugin-path"))
+      #expect(bareWithToggle.contains("-fcas-plugin-path"))
+
+      var missingSocketEnv = fixture.baseEnvironment
+      missingSocketEnv["SWIFT_MK_CAS_REMOTE_SERVICE_PATH"] =
+        fixture.tempRoot.appendingPathComponent("missing.sock").path
+      let missingSocketRequest = SwiftPM.Request(environment: missingSocketEnv)
+      #expect(!SwiftPM.cacheArguments(for: missingSocketRequest).contains("-cas-plugin-path"))
+
+      var overrideEnv = fixture.baseEnvironment
+      overrideEnv["SWIFT_MK_SWIFTPM_CACHE_ARGS"] = "--build-system swiftbuild"
+      let nativeOverrideRequest = SwiftPM.Request(
+        extraArguments: ["--build-system", "native"],
+        environment: overrideEnv)
+      let overrideArgs = SwiftPM.cacheArguments(for: nativeOverrideRequest)
+      #expect(overrideArgs.contains("-cas-plugin-path"))
+      #expect(overrideArgs.contains("-fcas-plugin-path"))
+
+      let missingDylibArgs = SwiftPM.compileCacheArguments(
+        environment: fixture.baseEnvironment,
+        buildSystem: "native",
+        developerDir: fixture.tempRoot.appendingPathComponent("empty-dev").path)
+      #expect(!missingDylibArgs.contains("-cas-plugin-path"))
+    }
   }
 }

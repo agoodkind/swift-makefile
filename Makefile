@@ -36,7 +36,7 @@ ROOT_ARGS := \
 	SWIFT_FORMAT_TARGETS='Package.swift Sources Tests' \
 	SWIFTLINT_TARGETS='Package.swift Sources Tests' \
 	PERIPHERY_ARGS='scan --config .periphery.yml --exclude-tests' \
-	SWIFTCHECK_EXTRA_EXCLUDE_PATHS='Sources/SwiftMkCore/Toolchain.swift,Sources/SwiftMkCore/Toolchain\+Generate\.swift,Sources/SwiftMkCore/Toolchain\+TuistCache\.swift,Sources/SwiftMkCore/BuildToolingAudit.swift,Sources/SwiftMkCore/SwiftPM.swift,Tests/SwiftMkCoreTests/ToolchainTests.swift,Tests/SwiftMkCoreTests/BuildToolingAuditTests.swift,Tests/SwiftMkCoreTests/SwiftPMTests.swift' \
+	SWIFTCHECK_EXTRA_EXCLUDE_PATHS='unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+Generate\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+TuistCache\.swift' \
 	SWIFTCHECK_EXTRA_BUILD_REPO='$(CURDIR)/swiftcheck'
 
 # SWIFT_MK_ROOT selects the repository root log directory and run sentinel
@@ -48,7 +48,7 @@ CHECK_ARGS := \
 	SWIFT_BUILD_CMD='swift build $(SWIFT_MK_BUILD_SYSTEM) --product swiftcheck-extra' \
 	SWIFT_TEST_CMD='swift test $(SWIFT_MK_BUILD_SYSTEM)' \
 	SWIFT_VERIFY_BUILD_CMD='swift build $(SWIFT_MK_BUILD_SYSTEM) --configuration release --build-tests -Xswiftc -enable-testing' \
-	SWIFT_VERIFY_TEST_CMD='swift test $(SWIFT_MK_BUILD_SYSTEM) --configuration release --skip-build --no-parallel' \
+	SWIFT_VERIFY_TEST_CMD='swift test $(SWIFT_MK_BUILD_SYSTEM) --configuration release --skip-build' \
 	SWIFT_FORMAT_TARGETS='Package.swift Sources Tests' \
 	SWIFTLINT_TARGETS='Package.swift Sources Tests' \
 	SWIFT_MK_SWIFTLINT_CONFIG='.make/swiftlint.yml' \
