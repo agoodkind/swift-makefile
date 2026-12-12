@@ -79,6 +79,7 @@ try_restore_from_pool_cache() {
     if ! copy_bin_entry "${POOL_ENTRY_DIR}" "${BIN_DIR}"; then
         return 1
     fi
+    rm -f "${BIN_PATH}.release-tag"
     # Clearing xattrs and ad-hoc signing are best effort on copied arm64 binaries.
     xattr -c "${BIN_PATH}" 2>/dev/null || true
     codesign --force --sign - "${BIN_PATH}" >/dev/null 2>&1 || true
@@ -87,7 +88,7 @@ try_restore_from_pool_cache() {
         return 0
     fi
     printf 'swift-mk: shared pool binary for %s failed launch probe; rebuilding\n' "${SWIFT_MK_SRC_HASH}"
-    rm -f "${BIN_PATH}" "${BIN_PATH}.key"
+    rm -f "${BIN_PATH}" "${BIN_PATH}.key" "${BIN_PATH}.release-tag"
     return 1
 }
 
@@ -138,7 +139,7 @@ resolve_hosted() {
 }
 
 resolve_pool() {
-    if try_verify_release || try_install_ci_release || try_restore_from_pool_cache; then
+    if try_restore_from_pool_cache || try_install_ci_release; then
         return 0
     fi
     build_from_source
