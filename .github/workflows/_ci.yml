@@ -133,11 +133,6 @@ on:
       pool-queue-timeout-seconds:
         type: number
         default: 180
-      # Allows the Verify gate to run on pushes to the default branch so
-      # compatibility toolchains seed default-branch caches.
-      run-on-default-branch-push:
-        type: boolean
-        default: false
     secrets:
       # A repository supplies the certificates its builds use.
       # signing-identity-name selects the certificate for each build.
@@ -216,6 +211,7 @@ jobs:
   # A transient Linux build failure keeps the job green and runs every gate.
   changes:
     name: Changes
+    if: ${{ github.event_name != 'push' || github.ref_name != github.event.repository.default_branch }}
     runs-on: ubuntu-latest
     # The official Swift image includes Git and the Swift 6.3.x version line
     # used by macOS CI. Linux swift-mk builds and `swift package describe`
@@ -352,7 +348,7 @@ jobs:
   route-verify:
     name: Route Verify Job
     needs: [changes]
-    if: ${{ !cancelled() && (inputs.run-on-default-branch-push || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
