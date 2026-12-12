@@ -1,0 +1,164 @@
+name: Release build
+description: Build, optionally generate an SBOM, notarize and staple, verify checksums, and optionally attest release artifacts on the active macOS runner.
+
+inputs:
+  build-target:
+    description: Make target that builds release artifacts into dist-dir.
+    required: false
+    default: "release-build"
+  make-args:
+    description: Extra arguments appended to the make invocation.
+    required: false
+    default: ""
+  dist-dir:
+    description: Directory where release artifacts are written.
+    required: false
+    default: "dist"
+  cert-sha1:
+    description: SHA-1 fingerprint of the code signing identity.
+    required: false
+    default: ""
+  code-sign-keychain:
+    description: Path to the keychain that contains the signing identity.
+    required: false
+    default: ""
+  apple-team-id:
+    description: Apple developer team identifier.
+    required: false
+    default: ""
+  provisioning-profile-specifier:
+    description: Provisioning profile specifier exported to the release build.
+    required: false
+    default: ""
+  release-tag:
+    description: Release tag exported to the release build.
+    required: false
+    default: ""
+  release-track:
+    description: Release track exported to the release build.
+    required: false
+    default: ""
+  release-source-sha:
+    description: Source commit SHA exported to the release build.
+    required: false
+    default: ""
+  artifact-version:
+    description: Artifact version string exported to the release build.
+    required: false
+    default: ""
+  marketing-version:
+    description: Marketing version exported to the release build.
+    required: false
+    default: ""
+  current-project-version:
+    description: Build number exported to the release build.
+    required: false
+    default: ""
+  notarize:
+    description: Whether to notarize and staple matched artifacts.
+    required: false
+    default: "true"
+  notarize-pattern:
+    description: Whitespace-separated globs evaluated inside dist-dir for notarization and attestation.
+    required: false
+    default: ""
+  apple-notary-key-base64:
+    description: Base64-encoded App Store Connect API key.
+    required: false
+    default: ""
+  apple-notary-key-id:
+    description: App Store Connect API key identifier.
+    required: false
+    default: ""
+  apple-notary-issuer-id:
+    description: App Store Connect API issuer identifier.
+    required: false
+    default: ""
+  sbom-subject-path:
+    description: Path of the built product to scan for an SPDX SBOM.
+    required: false
+    default: ""
+  sbom-tag:
+    description: Tag suffix for the generated SBOM file name.
+    required: false
+    default: ""
+  attest:
+    description: Whether to publish provenance and SBOM attestations.
+    required: false
+    default: "false"
+
+outputs:
+  artifacts:
+    description: Newline-separated list of matched release artifact paths.
+    value: ${{ steps.artifacts.outputs.list }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build release artifacts
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.build-target }}
+        MAKE_ARGS: ${{ inputs.make-args }}
+        CERT_SHA1: ${{ inputs.cert-sha1 }}
+        CODE_SIGN_KEYCHAIN: ${{ inputs.code-sign-keychain }}
+        TEAM_ID: ${{ inputs.apple-team-id }}
+        PROVISIONING_PROFILE_SPECIFIER: ${{ inputs.provisioning-profile-specifier }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        RELEASE_TRACK: ${{ inputs.release-track }}
+        RELEASE_SOURCE_SHA: ${{ inputs.release-source-sha }}
+        ARTIFACT_VERSION: ${{ inputs.artifact-version }}
+        MARKETING_VERSION: ${{ inputs.marketing-version }}
+        CURRENT_PROJECT_VERSION: ${{ inputs.current-project-version }}
+        SWIFT_MK_DIST_DIR: ${{ inputs.dist-dir }}
+        APPLE_NOTARY_KEY_BASE64: ${{ inputs.apple-notary-key-base64 }}
+        APPLE_NOTARY_KEY_ID: ${{ inputs.apple-notary-key-id }}
+        APPLE_NOTARY_ISSUER_ID: ${{ inputs.apple-notary-issuer-id }}
+      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" run-release-build
+
+    - name: Generate SBOM
+      if: ${{ inputs.sbom-subject-path != '' }}
+      uses: anchore/sbom-action@v0.24.4
+      with:
+        path: ${{ inputs.sbom-subject-path }}
+        format: spdx-json
+        output-file: ${{ inputs.dist-dir }}/sbom-${{ inputs.sbom-tag || inputs.release-tag || inputs.artifact-version || 'release' }}.spdx.json
+        upload-artifact: false
+
+    - name: Resolve release artifacts
+      id: artifacts
+      if: ${{ inputs.notarize-pattern != '' }}
+      shell: bash
+      env:
+        DIST_DIR: ${{ inputs.dist-dir }}
+        NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
+      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" resolve-release-artifacts
+
+    - name: Notarize and staple
+      if: ${{ inputs.notarize == 'true' && inputs.notarize-pattern != '' }}
+      shell: bash
+      env:
+        ARTIFACT_PATH: ${{ steps.artifacts.outputs.list }}
+        APPLE_NOTARY_KEY_BASE64: ${{ inputs.apple-notary-key-base64 }}
+        APPLE_NOTARY_KEY_ID: ${{ inputs.apple-notary-key-id }}
+        APPLE_NOTARY_ISSUER_ID: ${{ inputs.apple-notary-issuer-id }}
+      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" notarize-release-artifacts
+
+    - name: Refresh and verify release checksums
+      shell: bash
+      env:
+        DIST_DIR: ${{ inputs.dist-dir }}
+      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" refresh-verify-checksums
+
+    - name: Attest provenance
+      if: ${{ inputs.attest == 'true' && steps.artifacts.outputs.list != '' }}
+      uses: actions/attest@v4.2.2
+      with:
+        subject-path: ${{ steps.artifacts.outputs.list }}
+
+    - name: Attest SBOM
+      if: ${{ inputs.attest == 'true' && inputs.sbom-subject-path != '' && steps.artifacts.outputs.list != '' }}
+      uses: actions/attest@v4.2.2
+      with:
+        subject-path: ${{ steps.artifacts.outputs.list }}
+        sbom-path: ${{ inputs.dist-dir }}/sbom-${{ inputs.sbom-tag || inputs.release-tag || inputs.artifact-version || 'release' }}.spdx.json

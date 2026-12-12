@@ -48,8 +48,17 @@ publish_check() {
 }
 
 main() {
+    local check_name
+
+    if (($# == 1)) && [[ "$1" == "--all-skipped" ]]; then
+        for check_name in Build Tests Quality "Release dry run"; do
+            publish_check "${check_name}" success
+        done
+        return 0
+    fi
+
     if (($# != 2)); then
-        printf 'publish-check: usage: publish-check.sh <check name> <conclusion>\n' >&2
+        printf 'publish-check: usage: publish-check.sh <check name> <conclusion> | --all-skipped\n' >&2
         exit 2
     fi
 
