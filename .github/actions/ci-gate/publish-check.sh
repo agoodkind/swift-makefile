@@ -14,22 +14,24 @@ publish_check() {
     local check_name
     local conclusion
     local head_sha
+    local repository
     local api_output
     local api_status
 
     check_name="$1"
     conclusion="$2"
-    head_sha="${HEAD_SHA:-}"
-
-    if [[ -z "${head_sha}" ]]; then
-        printf 'publish-check: no head sha; did not publish %s=%s\n' \
-            "${check_name}" "${conclusion}" >&2
-        return 0
+    if [[ -n "${HEAD_SHA:-}" ]]; then
+        head_sha="${HEAD_SHA}"
+    elif [[ -n "${PR_HEAD_SHA:-}" ]]; then
+        head_sha="${PR_HEAD_SHA}"
+    else
+        head_sha="${GITHUB_SHA:?GITHUB_SHA is required}"
     fi
+    repository="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
     api_status=0
     api_output="$(
-        gh api "repos/${GITHUB_REPOSITORY}/check-runs" \
+        gh api "repos/${repository}/check-runs" \
             --method POST \
             --field "name=${check_name}" \
             --field "head_sha=${head_sha}" \
@@ -48,8 +50,17 @@ publish_check() {
 }
 
 main() {
+    local check_name
+
+    if (($# == 1)) && [[ "$1" == "--all-skipped" ]]; then
+        for check_name in Build Tests Quality "Release dry run"; do
+            publish_check "${check_name}" success
+        done
+        return 0
+    fi
+
     if (($# != 2)); then
-        printf 'publish-check: usage: publish-check.sh <check name> <conclusion>\n' >&2
+        printf 'publish-check: usage: publish-check.sh <check name> <conclusion> | --all-skipped\n' >&2
         exit 2
     fi
 

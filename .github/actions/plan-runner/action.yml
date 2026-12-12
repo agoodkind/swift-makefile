@@ -1,11 +1,31 @@
 name: Plan runner
-description: Select the self-hosted pool when capacity is available, otherwise use the hosted runner.
+description: Select the runner label and declarative job settings for a CI or release job.
 
 inputs:
   runner:
     description: Hosted runner label used as the fallback.
     required: false
     default: macos-latest
+  run:
+    description: Whether downstream gate work should run.
+    required: false
+    default: "true"
+  upstream-result:
+    description: Result of an upstream job when failure should turn this job into a skip.
+    required: false
+    default: success
+  check-extra-targets:
+    description: Whether to skip the job when zero bespoke extra targets are configured.
+    required: false
+    default: "false"
+  extra-targets:
+    description: Optional JSON array of bespoke make targets to check before allocating a runner.
+    required: false
+    default: ""
+  targets:
+    description: Legacy JSON array alias for bespoke make targets.
+    required: false
+    default: '["lint","build","test","audit"]'
   local-pool-capacity-url:
     description: Pool capacity endpoint. An empty value forces the hosted runner.
     required: false
@@ -22,14 +42,66 @@ inputs:
     description: Bearer token for the pool capacity endpoint.
     required: false
     default: ""
+  timeout-minutes:
+    description: Standard job timeout in minutes.
+    required: false
+    default: "60"
+  release-timeout-minutes:
+    description: Extended job timeout in minutes when the signed release dry run is active.
+    required: false
+    default: "90"
+  release-dry-run:
+    description: Whether the job runs staged verification and a release dry run.
+    required: false
+    default: "false"
+  import-signing-cert:
+    description: Whether the caller requested signing certificate import.
+    required: false
+    default: "false"
+  install-provisioning-profile:
+    description: Whether the caller requested provisioning profile installation.
+    required: false
+    default: "false"
+  smoke-asset:
+    description: Release asset template verified after publish.
+    required: false
+    default: ""
+  post-publish-command:
+    description: Optional consumer command executed after publish.
+    required: false
+    default: ""
 
 outputs:
+  run:
+    description: Whether downstream gate work should execute.
+    value: ${{ steps.pick.outputs.run }}
   label:
     description: Selected runner label.
     value: ${{ steps.pick.outputs.label }}
+  display:
+    description: Human-readable runner mode (skipped, self-hosted, or github-hosted).
+    value: ${{ steps.pick.outputs.display }}
   on_pool:
     description: Whether the selected label is the self-hosted pool.
     value: ${{ steps.pick.outputs.on_pool }}
+  timeout_minutes:
+    description: Effective timeout in minutes for the downstream job.
+    value: ${{ steps.pick.outputs.timeout_minutes }}
+  sign_release:
+    description: Whether the signed release dry run should execute.
+    value: ${{ steps.pick.outputs.sign_release }}
+  import_signing_cert:
+    description: Effective signing certificate import flag.
+    value: ${{ steps.pick.outputs.import_signing_cert }}
+  install_provisioning_profile:
+    description: Effective provisioning profile installation flag.
+    value: ${{ steps.pick.outputs.install_provisioning_profile }}
+  run_post_publish:
+    description: Whether post-publish verification or command execution is configured.
+    value: ${{ steps.pick.outputs.run_post_publish }}
+  watch_post_publish:
+    description: Whether the post-publish queue watchdog should run.
+    value: ${{ steps.pick.outputs.watch_post_publish }}
 
 runs:
   using: composite
@@ -38,89 +110,27 @@ runs:
       id: pick
       shell: bash
       env:
+        RUN: ${{ inputs.run }}
+        UPSTREAM_RESULT: ${{ inputs.upstream-result }}
+        CHECK_EXTRA_TARGETS: ${{ inputs.check-extra-targets }}
+        EXTRA_TARGETS: ${{ inputs.extra-targets }}
+        LEGACY_TARGETS: ${{ inputs.targets }}
         CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
         CAPACITY_TOKEN: ${{ inputs.capacity-token }}
         POOL_LABEL: ${{ inputs.local-pool-label }}
         HOSTED_LABEL: ${{ inputs.runner }}
         REPO: ${{ github.repository }}
         RUN_ID: ${{ github.run_id }}
+        ACTOR: ${{ github.actor }}
         POOL_WAIT_TIMEOUT: ${{ inputs.pool-wait-timeout }}
-        POLL_INTERVAL: "15"
-        IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
+        TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        RELEASE_TIMEOUT_MINUTES: ${{ inputs.release-timeout-minutes }}
+        RELEASE_DRY_RUN: ${{ inputs.release-dry-run }}
+        IMPORT_SIGNING_CERT: ${{ inputs.import-signing-cert }}
+        INSTALL_PROVISIONING_PROFILE: ${{ inputs.install-provisioning-profile }}
+        SMOKE_ASSET: ${{ inputs.smoke-asset }}
+        POST_PUBLISH_COMMAND: ${{ inputs.post-publish-command }}
+        IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         FORCE_HOSTED: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-hosted') }}
         FORCE_POOL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-pool') }}
-      run: |
-        set -euo pipefail
-
-        emit() {
-          local label="$1" on_pool
-          if [[ "${label}" != "${HOSTED_LABEL}" ]]; then
-            on_pool=true
-          else
-            on_pool=false
-          fi
-          {
-            printf 'label=%s\n' "${label}"
-            printf 'on_pool=%s\n' "${on_pool}"
-          } >> "${GITHUB_OUTPUT}"
-        }
-
-        if [[ "${FORCE_HOSTED}" == "true" ]]; then
-          echo "ci-force-hosted label set; routing to hosted"
-          emit "${HOSTED_LABEL}"
-          exit 0
-        fi
-
-        if [[ "${IS_FORK_PR}" == "true" || -z "${CAPACITY_URL}" ]]; then
-          emit "${HOSTED_LABEL}"
-          exit 0
-        fi
-
-        if [[ "${FORCE_POOL}" == "true" ]]; then
-          echo "ci-force-pool label set; routing to pool"
-          emit "${POOL_LABEL}"
-          exit 0
-        fi
-
-        sep='?'
-        case "${CAPACITY_URL}" in *\?*) sep='&' ;; esac
-        auth=()
-        if [[ -n "${CAPACITY_TOKEN}" ]]; then
-          auth+=(-H "Authorization: Bearer ${CAPACITY_TOKEN}")
-        fi
-
-        started=$(date +%s)
-        deadline=$(( started + POOL_WAIT_TIMEOUT ))
-        while :; do
-          response=$(curl -sf --max-time 5 "${auth[@]}" \
-            "${CAPACITY_URL}${sep}repo=${REPO}&run_id=${RUN_ID}" 2>/dev/null || printf '')
-          if [[ -z "${response}" ]]; then
-            echo "capacity endpoint unreachable; routing to hosted"
-            emit "${HOSTED_LABEL}"
-            exit 0
-          fi
-          available=$(printf '%s' "${response}" | jq -r '.available // false' 2>/dev/null || printf 'false')
-          # Default a missing or null hosted_free to true, but keep an explicit
-          # false. `.hosted_free // true` is wrong here because jq's // also
-          # replaces false, which would drop the pool wait whenever the broker
-          # actually reports hosted is full.
-          hosted_free=$(printf '%s' "${response}" | jq -r 'if has("hosted_free") and .hosted_free != null then .hosted_free else true end' 2>/dev/null || printf 'true')
-          if [[ "${available}" == "true" ]]; then
-            echo "pool slot available; routing to pool"
-            emit "${POOL_LABEL}"
-            exit 0
-          fi
-          if [[ "${hosted_free}" == "true" ]]; then
-            echo "pool busy, hosted has headroom; routing to hosted"
-            emit "${HOSTED_LABEL}"
-            exit 0
-          fi
-          now=$(date +%s)
-          if (( now >= deadline )); then
-            echo "pool busy and hosted full for ${POOL_WAIT_TIMEOUT}s; routing to hosted as last resort"
-            emit "${HOSTED_LABEL}"
-            exit 0
-          fi
-          echo "pool busy and hosted full; waiting ${POLL_INTERVAL}s (elapsed $(( now - started ))s / ${POOL_WAIT_TIMEOUT}s)"
-          sleep "${POLL_INTERVAL}"
-        done
+      run: bash "${GITHUB_ACTION_PATH}/plan-runner.sh"

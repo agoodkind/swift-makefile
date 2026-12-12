@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
 concurrency:
@@ -49,4 +46,3 @@ jobs:
       xcode-version: "27.1"
       # Run this compatibility check on the hosted macOS 27 image.
       local-pool-capacity-url: ""
-      run-on-default-branch-push: true

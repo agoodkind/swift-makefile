@@ -26,6 +26,14 @@ main() {
 
     mkdir -p "$out_dir"
 
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+        {
+            printf 'SWIFT_MK_LOG_LEVEL=debug\n'
+            printf 'SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS=1\n'
+            printf 'SWIFT_MK_XCODE_CACHE_DIAGNOSTICS=1\n'
+        } >> "${GITHUB_ENV}"
+    fi
+
     for subsystem in \
         com.apple.securityd \
         com.apple.security \

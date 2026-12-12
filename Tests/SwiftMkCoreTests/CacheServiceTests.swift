@@ -71,6 +71,7 @@ func verifyGateOwnsTheCompileCache() {
   // build. A non-compiling lint gate must not, or it would overwrite a compiling
   // sibling's pile with a partial one.
   #expect(CacheService.isCompileWriterGate("verify"))
+  #expect(CacheService.isCompileWriterGate("verify-build"))
   #expect(CacheService.isCompileWriterGate("build"))
   #expect(CacheService.isCompileWriterGate("test"))
   // The release build compiles the commit Verify gated, and its restore keys fall

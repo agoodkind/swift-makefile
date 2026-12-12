@@ -214,4 +214,6 @@ runs:
                 exit 1
             fi
             printf 'release-identity-sha1=%s\n' "$release_identity_sha1" >> "$GITHUB_OUTPUT"
+        else
+            printf 'release-identity-sha1=%s\n' "$identity_sha1" >> "$GITHUB_OUTPUT"
         fi
