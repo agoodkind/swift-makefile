@@ -14,6 +14,10 @@ inputs:
     description: Result of an upstream job when failure should turn this job into a skip.
     required: false
     default: success
+  check-extra-targets:
+    description: Whether to skip the job when zero bespoke extra targets are configured.
+    required: false
+    default: "false"
   extra-targets:
     description: Optional JSON array of bespoke make targets to check before allocating a runner.
     required: false
@@ -108,6 +112,7 @@ runs:
       env:
         RUN: ${{ inputs.run }}
         UPSTREAM_RESULT: ${{ inputs.upstream-result }}
+        CHECK_EXTRA_TARGETS: ${{ inputs.check-extra-targets }}
         EXTRA_TARGETS: ${{ inputs.extra-targets }}
         LEGACY_TARGETS: ${{ inputs.targets }}
         CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}

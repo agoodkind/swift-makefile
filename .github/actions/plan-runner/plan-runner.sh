@@ -159,8 +159,8 @@ main() {
         should_run="false"
     fi
 
-    if [[ "${should_run}" == "true" && -n "${EXTRA_TARGETS:-}" ]]; then
-        bespoke_count="$(count_bespoke_targets "${EXTRA_TARGETS}" "${LEGACY_TARGETS:-[]}")"
+    if [[ "${should_run}" == "true" && "${CHECK_EXTRA_TARGETS:-false}" == "true" ]]; then
+        bespoke_count="$(count_bespoke_targets "${EXTRA_TARGETS:-[]}" "${LEGACY_TARGETS:-[]}")"
         if [[ "${bespoke_count}" == "0" ]]; then
             should_run="false"
         fi

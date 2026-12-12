@@ -214,7 +214,7 @@ jobs:
   watch-verify-queue:
     name: Watch Verify Queue
     needs: [route-verify]
-    if: ${{ needs.route-verify.outputs.on_pool == 'true' }}
+    if: ${{ !cancelled() && needs.route-verify.result == 'success' && needs.route-verify.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -238,6 +238,7 @@ jobs:
   verify-pool:
     name: Verify (${{ needs.route-verify.outputs.display }})
     needs: [route-verify]
+    if: ${{ !cancelled() && needs.route-verify.result == 'success' }}
     runs-on: ${{ needs.route-verify.outputs.label }}
     timeout-minutes: ${{ fromJSON(needs.route-verify.outputs.timeout_minutes) }}
     permissions:
@@ -391,6 +392,7 @@ jobs:
         with:
           run: ${{ needs.verify.outputs.run }}
           upstream-result: ${{ needs.verify.result }}
+          check-extra-targets: "true"
           extra-targets: ${{ inputs.extra-targets }}
           targets: ${{ inputs.targets }}
           runner: ${{ inputs.runner }}
@@ -401,7 +403,7 @@ jobs:
   watch-extra-targets-queue:
     name: Watch Extra Targets Queue
     needs: [route-extra-targets]
-    if: ${{ needs.route-extra-targets.outputs.on_pool == 'true' }}
+    if: ${{ !cancelled() && needs.route-extra-targets.result == 'success' && needs.route-extra-targets.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -425,6 +427,7 @@ jobs:
   extra-targets-pool:
     name: Extra Targets (${{ needs.route-extra-targets.outputs.display }})
     needs: [route-extra-targets]
+    if: ${{ !cancelled() && needs.route-extra-targets.result == 'success' }}
     runs-on: ${{ needs.route-extra-targets.outputs.label }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
