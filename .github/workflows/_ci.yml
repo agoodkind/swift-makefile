@@ -363,6 +363,7 @@ jobs:
       label: ${{ steps.route-local.outputs.label || steps.route-remote.outputs.label }}
       on_pool: ${{ steps.route-local.outputs.on_pool || steps.route-remote.outputs.on_pool }}
       run: ${{ needs.changes.outputs.run }}
+      sign_release: ${{ inputs.release-dry-run && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
     steps:
       - uses: actions/checkout@v7
         if: ${{ github.repository == 'agoodkind/swift-makefile' }}
@@ -420,7 +421,7 @@ jobs:
     # A docs-only push with an index-confirmed skip uses Ubuntu to avoid
     # occupying a macOS pool slot.
     runs-on: ${{ needs.route-verify.outputs.run == 'false' && 'ubuntu-latest' || needs.route-verify.outputs.label }}
-    timeout-minutes: ${{ (inputs.release-dry-run && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]') && inputs.release-timeout-minutes || inputs.timeout-minutes }}
+    timeout-minutes: ${{ needs.route-verify.outputs.sign_release == 'true' && inputs.release-timeout-minutes || inputs.timeout-minutes }}
     permissions:
       contents: read
       # The gate publishes one check run per stage when the release dry run is on.
@@ -443,10 +444,9 @@ jobs:
           # The gate still runs staged verification and reports Release dry run as
           # skipped for fork and Dependabot pull requests.
           # Every pull request reports the same four checks required by the ruleset.
-          sign-release: ${{ inputs.release-dry-run && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
+          sign-release: ${{ needs.route-verify.outputs.sign_release }}
           notarize-pattern: ${{ inputs.notarize-pattern }}
           dist-dir: ${{ inputs.dist-dir }}
-          head-sha: ${{ github.event.pull_request.head.sha || github.sha }}
           xcode-version: ${{ inputs.xcode-version }}
           cache-profile: ${{ inputs.cache-profile }}
           cache-version: ${{ inputs.cache-version }}
@@ -456,8 +456,8 @@ jobs:
           # Signing preflight fails a fork before the build if signing remains enabled
           # when the release stage cannot run.
           # Consumers without release-dry-run use their configured signing values.
-          import-signing-cert: ${{ inputs.import-signing-cert && (!inputs.release-dry-run || (((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]')) }}
-          install-provisioning-profile: ${{ inputs.install-provisioning-profile && (!inputs.release-dry-run || (((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]')) }}
+          import-signing-cert: ${{ inputs.import-signing-cert && (!inputs.release-dry-run || needs.route-verify.outputs.sign_release == 'true') }}
+          install-provisioning-profile: ${{ inputs.install-provisioning-profile && (!inputs.release-dry-run || needs.route-verify.outputs.sign_release == 'true') }}
           signing-identity-name: ${{ inputs.signing-identity-name }}
           release-signing-identity-name: ${{ inputs.release-signing-identity-name }}
           apple-team-id: ${{ inputs.apple-team-id }}
@@ -489,7 +489,7 @@ jobs:
     # the aggregators skip so the run cancels cleanly and ci-infra-retry.yml reruns.
     if: ${{ !cancelled() && needs.route-verify.outputs.on_pool == 'true' && needs.verify-pool.result != 'success' }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: ${{ (inputs.release-dry-run && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]') && inputs.release-timeout-minutes || inputs.timeout-minutes }}
+    timeout-minutes: ${{ needs.route-verify.outputs.sign_release == 'true' && inputs.release-timeout-minutes || inputs.timeout-minutes }}
     permissions:
       contents: read
       # The gate publishes one check run per stage when the release dry run is on.
@@ -508,17 +508,16 @@ jobs:
           release-dry-run: ${{ inputs.release-dry-run }}
           # See the pool attempt's note on holding the signed stage off a fork or
           # a Dependabot pull request.
-          sign-release: ${{ inputs.release-dry-run && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
+          sign-release: ${{ needs.route-verify.outputs.sign_release }}
           notarize-pattern: ${{ inputs.notarize-pattern }}
           dist-dir: ${{ inputs.dist-dir }}
-          head-sha: ${{ github.event.pull_request.head.sha || github.sha }}
           xcode-version: ${{ inputs.xcode-version }}
           cache-profile: ${{ inputs.cache-profile }}
           cache-version: ${{ inputs.cache-version }}
           extra-cache-paths: ${{ inputs.extra-cache-paths }}
           brew-packages: ${{ inputs.brew-packages }}
-          import-signing-cert: ${{ inputs.import-signing-cert && (!inputs.release-dry-run || (((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]')) }}
-          install-provisioning-profile: ${{ inputs.install-provisioning-profile && (!inputs.release-dry-run || (((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]')) }}
+          import-signing-cert: ${{ inputs.import-signing-cert && (!inputs.release-dry-run || needs.route-verify.outputs.sign_release == 'true') }}
+          install-provisioning-profile: ${{ inputs.install-provisioning-profile && (!inputs.release-dry-run || needs.route-verify.outputs.sign_release == 'true') }}
           signing-identity-name: ${{ inputs.signing-identity-name }}
           release-signing-identity-name: ${{ inputs.release-signing-identity-name }}
           apple-team-id: ${{ inputs.apple-team-id }}

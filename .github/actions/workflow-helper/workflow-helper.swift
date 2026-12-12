@@ -10,15 +10,14 @@ import Foundation
 
 private enum WorkflowMode: String {
   case resolveExtraTargets = "resolve-extra-targets"
-  case runMakeWithTeam = "run-make-with-team"
   case runMakeWithSigning = "run-make-with-signing"
   case runExtraTargets = "run-extra-targets"
   case runReleaseBuild = "run-release-build"
   case validateSigningInputs = "validate-signing-inputs"
-  case validateGate = "validate-gate"
+  case classifyGate = "classify-gate"
   case resolveReleaseArtifacts = "resolve-release-artifacts"
   case notarizeReleaseArtifacts = "notarize-release-artifacts"
-  case refreshVerifyChecksums = "refresh-verify-checksums"
+  case refreshChecksums = "refresh-checksums"
   case publishCheck = "publish-check"
   case publishOutstandingChecks = "publish-outstanding-checks"
 }
@@ -28,20 +27,15 @@ private enum WorkflowHelperError: LocalizedError {
   case unknownMode(String)
   case invalidArguments(String)
   case missingEnvironmentValue(String)
-  case unsupportedGate(String)
   case invalidJSON(label: String, underlying: Error)
-  case invalidJSONShape(label: String)
-  case invalidJSONElement(label: String)
   case failedCommand(command: String, exitStatus: Int32)
   case missingSigningCertificate
   case missingSigningSecret(String)
-  case missingExecutable(String)
   case noArtifactsMatched
   case directoryChangeFailed(String)
   case globFailed(pattern: String, status: Int32)
   case malformedChecksumLine(String)
   case emptyChecksumFile
-  case checksumMismatch(distDir: String)
 
   var errorDescription: String? {
     switch self {
@@ -53,18 +47,8 @@ private enum WorkflowHelperError: LocalizedError {
       return "workflow-helper: usage: \(usage)"
     case let .missingEnvironmentValue(key):
       return "workflow-helper: \(key) is empty"
-    case let .unsupportedGate(gate):
-      return
-        "ci-gate: unsupported gate '\(gate)'. Supported gates: verify, extra-targets, "
-        + "release-build, verify-build, verify-test, verify-quality, build, test, lint, "
-        + "audit, build-check, quality-guard, lint-swiftlint, lint-format, "
-        + "lint-complexity, lint-deadcode, swiftcheck-extra"
     case let .invalidJSON(label, underlying):
       return "\(label) must be a JSON array of strings: \(underlying.localizedDescription)"
-    case let .invalidJSONShape(label):
-      return "\(label) must be a JSON array of strings"
-    case let .invalidJSONElement(label):
-      return "\(label) must contain only strings"
     case let .failedCommand(command, exitStatus):
       return "\(command) exited with status \(exitStatus)"
     case .missingSigningCertificate:
@@ -80,8 +64,6 @@ private enum WorkflowHelperError: LocalizedError {
         "workflow-helper: \(name) is required for signed CI; "
         + "if this fails in a Dependabot run, check that the same secret name "
         + "is available as a Dependabot secret"
-    case let .missingExecutable(path):
-      return "notarize: SWIFT_MK_BIN is not executable at '\(path)'"
     case .noArtifactsMatched:
       return "notarize: no artifacts matched the notarize pattern"
     case let .directoryChangeFailed(path):
@@ -92,8 +74,6 @@ private enum WorkflowHelperError: LocalizedError {
       return "release-checksums: checksums.txt has a malformed line: \(line)"
     case .emptyChecksumFile:
       return "release-checksums: checksums.txt does not list any assets"
-    case let .checksumMismatch(distDir):
-      return "release-checksums: checksums.txt does not match the assets in \(distDir)"
     }
   }
 }
@@ -172,11 +152,15 @@ private func makeArguments(
 private func makeSigningArguments(
   certSHA1: String,
   codeSignKeychain: String,
-  teamID: String
+  teamID: String,
+  includeDMGIdentity: Bool = false
 ) -> [String] {
   var arguments: [String] = []
   if !certSHA1.isEmpty {
     arguments.append("CODE_SIGN_IDENTITY=\(certSHA1)")
+    if includeDMGIdentity {
+      arguments.append("DMG_SIGN_IDENTITY=\(certSHA1)")
+    }
   }
   if !codeSignKeychain.isEmpty {
     arguments.append("CODE_SIGN_KEYCHAIN=\(codeSignKeychain)")
@@ -236,26 +220,6 @@ private func requireSigningCertificate(environment: Environment) throws {
   }
 }
 
-private func runMakeWithTeam(environment: Environment) throws {
-  let makeTarget = try environment.required("MAKE_TARGET")
-  let makeArgs = environment.optional("MAKE_ARGS")
-  let teamID = environment.optional("TEAM_ID")
-
-  var signingArguments: [String] = []
-  if !teamID.isEmpty {
-    signingArguments.append("DEVELOPMENT_TEAM=\(teamID)")
-  }
-
-  try runCommand(
-    executable: "make",
-    arguments: makeArguments(
-      target: makeTarget,
-      makeArgs: makeArgs,
-      signingArguments: signingArguments
-    )
-  )
-}
-
 private func runMakeWithSigning(environment: Environment) throws {
   let makeTarget = try environment.required("MAKE_TARGET")
   let makeArgs = environment.optional("MAKE_ARGS")
@@ -304,24 +268,14 @@ private func runExtraTargets(environment: Environment) throws {
 }
 
 private func runReleaseBuild(environment: Environment) throws {
-  let rawBuildTarget = environment.optional("BUILD_TARGET")
-  let buildTarget = rawBuildTarget.isEmpty ? "release-build" : rawBuildTarget
+  let buildTarget = try environment.required("BUILD_TARGET")
   let makeArgs = environment.optional("MAKE_ARGS")
-  let certSHA1 = environment.optional("CERT_SHA1")
-  let codeSignKeychain = environment.optional("CODE_SIGN_KEYCHAIN")
-  let teamID = environment.optional("TEAM_ID")
-
-  var signingArguments: [String] = []
-  if !certSHA1.isEmpty {
-    signingArguments.append("CODE_SIGN_IDENTITY=\(certSHA1)")
-    signingArguments.append("DMG_SIGN_IDENTITY=\(certSHA1)")
-  }
-  if !codeSignKeychain.isEmpty {
-    signingArguments.append("CODE_SIGN_KEYCHAIN=\(codeSignKeychain)")
-  }
-  if !teamID.isEmpty {
-    signingArguments.append("DEVELOPMENT_TEAM=\(teamID)")
-  }
+  let signingArguments = makeSigningArguments(
+    certSHA1: environment.optional("CERT_SHA1"),
+    codeSignKeychain: environment.optional("CODE_SIGN_KEYCHAIN"),
+    teamID: environment.optional("TEAM_ID"),
+    includeDMGIdentity: true
+  )
 
   let optionalEnvironmentKeys = [
     "PROVISIONING_PROFILE_SPECIFIER",
@@ -346,8 +300,7 @@ private func runReleaseBuild(environment: Environment) throws {
     }
   }
 
-  let rawDistDir = environment.optional("SWIFT_MK_DIST_DIR")
-  environmentOverrides["SWIFT_MK_DIST_DIR"] = rawDistDir.isEmpty ? "dist" : rawDistDir
+  environmentOverrides["SWIFT_MK_DIST_DIR"] = try environment.required("SWIFT_MK_DIST_DIR")
 
   try runCommand(
     executable: "make",
@@ -362,25 +315,15 @@ private func runReleaseBuild(environment: Environment) throws {
 }
 
 private func parseTargets(rawJSON: String, label: String) throws -> [String] {
-  let data = Data(rawJSON.utf8)
-
-  let decodedValue: Any
+  let rawTargets: [String]
   do {
-    decodedValue = try JSONSerialization.jsonObject(with: data)
+    rawTargets = try JSONDecoder().decode([String].self, from: Data(rawJSON.utf8))
   } catch {
     throw WorkflowHelperError.invalidJSON(label: label, underlying: error)
   }
 
-  guard let rawTargets = decodedValue as? [Any] else {
-    throw WorkflowHelperError.invalidJSONShape(label: label)
-  }
-
   var parsedTargets: [String] = []
-  for rawTarget in rawTargets {
-    guard let target = rawTarget as? String else {
-      throw WorkflowHelperError.invalidJSONElement(label: label)
-    }
-
+  for target in rawTargets {
     let trimmedTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmedTarget.isEmpty {
       continue
@@ -416,10 +359,7 @@ private func collectExtraTargets(
 }
 
 private func appendOutputText(_ text: String, outputPath: String) throws {
-  guard let data = text.data(using: .utf8) else {
-    return
-  }
-
+  let data = Data(text.utf8)
   let fileURL = URL(fileURLWithPath: outputPath)
   if FileManager.default.fileExists(atPath: outputPath) {
     let handle = try FileHandle(forWritingTo: fileURL)
@@ -436,32 +376,35 @@ private func appendOutputLine(name: String, value: String, outputPath: String) t
   try appendOutputText("\(name)=\(value)\n", outputPath: outputPath)
 }
 
-private func validateGate(environment: Environment) throws {
+private func requiresLintTools(gate: String) -> Bool {
+  if gate.hasPrefix("lint-") {
+    return true
+  }
+  return [
+    "verify", "verify-quality", "lint", "audit", "build-check",
+    "quality-guard", "swiftcheck-extra",
+  ].contains(gate)
+}
+
+private func classifyGate(environment: Environment) throws {
   let gate = try environment.required("GATE")
   let outputPath = try environment.required("GITHUB_OUTPUT")
 
   let kind: String
   let installLintTools: String
   switch gate {
-  case "verify":
-    kind = "verify"
-    installLintTools = "true"
   case "extra-targets":
     kind = "extra-targets"
     installLintTools = "false"
   case "release-build":
     kind = "release-build"
     installLintTools = "false"
-  case "verify-build", "verify-test", "build", "test":
-    kind = "make-target"
-    installLintTools = "false"
-  case "verify-quality", "lint", "audit", "build-check", "quality-guard",
-    "lint-swiftlint", "lint-format", "lint-complexity", "lint-deadcode",
-    "swiftcheck-extra":
-    kind = "make-target"
+  case "verify" where environment.bool("RELEASE_DRY_RUN"):
+    kind = "staged-verify"
     installLintTools = "true"
   default:
-    throw WorkflowHelperError.unsupportedGate(gate)
+    kind = "make-target"
+    installLintTools = requiresLintTools(gate: gate) ? "true" : "false"
   }
 
   try appendOutputLine(name: "kind", value: kind, outputPath: outputPath)
@@ -509,23 +452,14 @@ private func resolveReleaseArtifacts(environment: Environment) throws {
     }
   }
 
-  var delimiter = "ARTIFACTS_EOF"
-  while matchedArtifacts.contains(delimiter) {
-    delimiter += "_EOF"
-  }
-
-  var lines = ["list<<\(delimiter)"]
+  var lines = ["list<<ARTIFACTS_EOF"]
   lines.append(contentsOf: matchedArtifacts)
-  lines.append(delimiter)
+  lines.append("ARTIFACTS_EOF")
   try appendOutputText(lines.joined(separator: "\n") + "\n", outputPath: outputPath)
 }
 
 private func notarizeReleaseArtifacts(environment: Environment) throws {
   let swiftMkBin = try environment.required("SWIFT_MK_BIN")
-  guard FileManager.default.isExecutableFile(atPath: swiftMkBin) else {
-    throw WorkflowHelperError.missingExecutable(swiftMkBin)
-  }
-
   let rawArtifacts = environment.optional("ARTIFACT_PATH")
   let artifacts =
     rawArtifacts
@@ -595,12 +529,12 @@ private func computeChecksumsContent(assets: [String], distDir: String) throws -
   return lines.joined(separator: "\n") + "\n"
 }
 
-private func refreshVerifyChecksums(environment: Environment) throws {
+private func refreshChecksums(environment: Environment) throws {
   let distDir = try environment.required("DIST_DIR")
   let checksumsPath = (distDir as NSString).appendingPathComponent("checksums.txt")
 
   guard FileManager.default.fileExists(atPath: checksumsPath) else {
-    print("release-checksums: \(distDir) does not contain checksums.txt; refresh-verify skipped")
+    print("release-checksums: \(distDir) does not contain checksums.txt; refresh skipped")
     return
   }
 
@@ -621,13 +555,6 @@ private func refreshVerifyChecksums(environment: Environment) throws {
   let refreshedContent = try computeChecksumsContent(assets: assets, distDir: distDir)
   try refreshedContent.write(toFile: checksumsPath, atomically: true, encoding: .utf8)
   print("release-checksums: refreshed checksums.txt for \(assets.joined(separator: " "))")
-
-  let verifiedContent = try computeChecksumsContent(assets: assets, distDir: distDir)
-  let diskContent = try String(contentsOfFile: checksumsPath, encoding: .utf8)
-  guard verifiedContent == diskContent else {
-    throw WorkflowHelperError.checksumMismatch(distDir: distDir)
-  }
-  print("release-checksums: checksums.txt matches \(assets.joined(separator: " "))")
 }
 
 private func publishCheckRun(
@@ -636,11 +563,6 @@ private func publishCheckRun(
   headSHA: String,
   repository: String
 ) {
-  if headSHA.isEmpty {
-    fputs("publish-check: no head sha; did not publish \(checkName)=\(conclusion)\n", stderr)
-    return
-  }
-
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   process.arguments = [
@@ -684,16 +606,15 @@ private func publishCheck(environment: Environment) throws {
   }
   let checkName = CommandLine.arguments[2]
   let conclusion = CommandLine.arguments[3]
-  let headSHA = environment.optional("HEAD_SHA")
-  let repository = environment.optional("GITHUB_REPOSITORY")
+  let headSHA = try environment.required("HEAD_SHA")
+  let repository = try environment.required("GITHUB_REPOSITORY")
   publishCheckRun(name: checkName, conclusion: conclusion, headSHA: headSHA, repository: repository)
 }
 
-private func publishOutstandingChecks(environment: Environment) {
-  let rawConclusion = environment.optional("UNFINISHED_CONCLUSION")
-  var conclusion = rawConclusion.isEmpty ? "failure" : rawConclusion
-  let headSHA = environment.optional("HEAD_SHA")
-  let repository = environment.optional("GITHUB_REPOSITORY")
+private func publishOutstandingChecks(environment: Environment) throws {
+  var conclusion = try environment.required("UNFINISHED_CONCLUSION")
+  let headSHA = try environment.required("HEAD_SHA")
+  let repository = try environment.required("GITHUB_REPOSITORY")
 
   let stages: [(String, String)] = [
     ("Build", environment.optional("BUILD_PUBLISHED")),
@@ -718,17 +639,15 @@ private func publishOutstandingChecks(environment: Environment) {
 
 private func resolveExtraTargets(environment: Environment) throws {
   let explicitTargets = try parseTargets(
-    rawJSON: environment.optional("EXTRA_TARGETS").isEmpty
-      ? "[]" : environment.optional("EXTRA_TARGETS"),
+    rawJSON: try environment.required("EXTRA_TARGETS"),
     label: "EXTRA_TARGETS"
   )
   let legacyTargets = try parseTargets(
-    rawJSON: environment.optional("LEGACY_TARGETS").isEmpty
-      ? "[]" : environment.optional("LEGACY_TARGETS"),
+    rawJSON: try environment.required("LEGACY_TARGETS"),
     label: "LEGACY_TARGETS"
   )
   let builtInTargets = try parseTargets(
-    rawJSON: environment.required("BUILTIN_TARGETS_JSON"),
+    rawJSON: try environment.required("BUILTIN_TARGETS_JSON"),
     label: "BUILTIN_TARGETS_JSON"
   )
   let outputPath = try environment.required("GITHUB_OUTPUT")
@@ -737,7 +656,7 @@ private func resolveExtraTargets(environment: Environment) throws {
     legacyTargets: legacyTargets,
     builtInTargets: Set(builtInTargets.map { $0.lowercased() })
   )
-  let targetsJSON = String(data: try JSONEncoder().encode(combinedTargets), encoding: .utf8) ?? "[]"
+  let targetsJSON = String(decoding: try JSONEncoder().encode(combinedTargets), as: UTF8.self)
   let targetsShell = combinedTargets.joined(separator: " ")
 
   try appendOutputLine(name: "targets", value: targetsJSON, outputPath: outputPath)
@@ -765,8 +684,6 @@ private func main() throws {
   switch mode {
   case .resolveExtraTargets:
     try resolveExtraTargets(environment: environment)
-  case .runMakeWithTeam:
-    try runMakeWithTeam(environment: environment)
   case .runMakeWithSigning:
     try runMakeWithSigning(environment: environment)
   case .runExtraTargets:
@@ -775,18 +692,18 @@ private func main() throws {
     try runReleaseBuild(environment: environment)
   case .validateSigningInputs:
     try validateSigningInputs(environment: environment)
-  case .validateGate:
-    try validateGate(environment: environment)
+  case .classifyGate:
+    try classifyGate(environment: environment)
   case .resolveReleaseArtifacts:
     try resolveReleaseArtifacts(environment: environment)
   case .notarizeReleaseArtifacts:
     try notarizeReleaseArtifacts(environment: environment)
-  case .refreshVerifyChecksums:
-    try refreshVerifyChecksums(environment: environment)
+  case .refreshChecksums:
+    try refreshChecksums(environment: environment)
   case .publishCheck:
     try publishCheck(environment: environment)
   case .publishOutstandingChecks:
-    publishOutstandingChecks(environment: environment)
+    try publishOutstandingChecks(environment: environment)
   }
 }
 

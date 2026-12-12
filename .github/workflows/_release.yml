@@ -698,7 +698,6 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           sbom-subject-path: ${{ inputs.sbom-subject-path }}
-          sbom-tag: ${{ needs.meta.outputs.tag }}
           attest: ${{ inputs.ephemeral || inputs.attest }}
 
       - name: Run release build

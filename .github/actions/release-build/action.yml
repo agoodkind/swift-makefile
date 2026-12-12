@@ -1,5 +1,5 @@
 name: Release build
-description: Build, optionally generate an SBOM, notarize and staple, verify checksums, and optionally attest release artifacts on the active macOS runner.
+description: Build, sign, notarize, and attest release artifacts on a prepared macOS runner.
 
 inputs:
   build-target:
@@ -78,10 +78,6 @@ inputs:
     description: Path of the built product to scan for an SPDX SBOM.
     required: false
     default: ""
-  sbom-tag:
-    description: Tag suffix for the generated SBOM file name.
-    required: false
-    default: ""
   attest:
     description: Whether to publish provenance and SBOM attestations.
     required: false
@@ -122,7 +118,7 @@ runs:
       with:
         path: ${{ inputs.sbom-subject-path }}
         format: spdx-json
-        output-file: ${{ inputs.dist-dir }}/sbom-${{ inputs.sbom-tag || inputs.release-tag || inputs.artifact-version || 'release' }}.spdx.json
+        output-file: ${{ inputs.dist-dir }}/sbom-${{ inputs.release-tag || inputs.artifact-version }}.spdx.json
         upload-artifact: false
 
     - name: Resolve release artifacts
@@ -144,11 +140,11 @@ runs:
         APPLE_NOTARY_ISSUER_ID: ${{ inputs.apple-notary-issuer-id }}
       run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" notarize-release-artifacts
 
-    - name: Refresh and verify release checksums
+    - name: Refresh release checksums
       shell: bash
       env:
         DIST_DIR: ${{ inputs.dist-dir }}
-      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" refresh-verify-checksums
+      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" refresh-checksums
 
     - name: Attest provenance
       if: ${{ inputs.attest == 'true' && steps.artifacts.outputs.list != '' }}
@@ -161,4 +157,4 @@ runs:
       uses: actions/attest@v4.2.2
       with:
         subject-path: ${{ steps.artifacts.outputs.list }}
-        sbom-path: ${{ inputs.dist-dir }}/sbom-${{ inputs.sbom-tag || inputs.release-tag || inputs.artifact-version || 'release' }}.spdx.json
+        sbom-path: ${{ inputs.dist-dir }}/sbom-${{ inputs.release-tag || inputs.artifact-version }}.spdx.json

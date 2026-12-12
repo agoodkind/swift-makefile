@@ -14,22 +14,18 @@ publish_check() {
     local check_name
     local conclusion
     local head_sha
+    local repository
     local api_output
     local api_status
 
     check_name="$1"
     conclusion="$2"
-    head_sha="${HEAD_SHA:-}"
-
-    if [[ -z "${head_sha}" ]]; then
-        printf 'publish-check: no head sha; did not publish %s=%s\n' \
-            "${check_name}" "${conclusion}" >&2
-        return 0
-    fi
+    head_sha="${HEAD_SHA:?HEAD_SHA is required}"
+    repository="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
     api_status=0
     api_output="$(
-        gh api "repos/${GITHUB_REPOSITORY}/check-runs" \
+        gh api "repos/${repository}/check-runs" \
             --method POST \
             --field "name=${check_name}" \
             --field "head_sha=${head_sha}" \

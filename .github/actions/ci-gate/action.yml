@@ -2,15 +2,11 @@
 # detector counts a composite action as automation alongside a workflow. A gate action
 # that could not exercise itself first ran for real in consumers, after merge.
 name: CI gate
-description: Run verify, extra-targets, release-build, or an individual Make gate.
+description: Run a built-in CI gate mode or any Make target.
 
 inputs:
   gate:
-    description: >-
-      Gate to run. Accepts verify, extra-targets, release-build, or an
-      individual Make gate (verify-build, verify-test, verify-quality, build,
-      test, lint, audit, build-check, quality-guard, lint-swiftlint,
-      lint-format, lint-complexity, lint-deadcode, swiftcheck-extra).
+    description: Built-in gate mode or Make target to run.
     required: true
   run:
     description: Whether the gate should execute or report an indexed skip.
@@ -140,7 +136,7 @@ inputs:
   head-sha:
     description: Commit the published check runs attach to.
     required: false
-    default: ""
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
   local-pool-capacity-url:
     description: >-
       Pool capacity endpoint used to derive the remote CAS broker origin on
@@ -155,13 +151,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Validate gate input
-      id: validate
+    - name: Classify gate
+      id: gate
       if: ${{ inputs.run != 'false' }}
       shell: bash
       env:
         GATE: ${{ inputs.gate }}
-      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" validate-gate
+        RELEASE_DRY_RUN: ${{ inputs.release-dry-run }}
+      run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" classify-gate
 
     - uses: actions/checkout@v7
       if: ${{ inputs.run != 'false' && github.repository != 'agoodkind/swift-makefile' }}
@@ -207,7 +204,7 @@ runs:
       with:
         xcode-version: ${{ inputs.xcode-version }}
         github-token: ${{ github.token }}
-        install-lint-tools: ${{ steps.validate.outputs.install_lint_tools }}
+        install-lint-tools: ${{ steps.gate.outputs.install_lint_tools }}
         cache-profile: ${{ inputs.cache-profile }}
         cache-version: ${{ inputs.cache-version }}
         extra-cache-paths: ${{ inputs.extra-cache-paths }}
@@ -221,7 +218,7 @@ runs:
       with:
         xcode-version: ${{ inputs.xcode-version }}
         github-token: ${{ github.token }}
-        install-lint-tools: ${{ steps.validate.outputs.install_lint_tools }}
+        install-lint-tools: ${{ steps.gate.outputs.install_lint_tools }}
         cache-profile: ${{ inputs.cache-profile }}
         cache-version: ${{ inputs.cache-version }}
         extra-cache-paths: ${{ inputs.extra-cache-paths }}
@@ -305,27 +302,11 @@ runs:
       run: swift "${SWIFT_MK_HELPER_ROOT}/.github/actions/workflow-helper/workflow-helper.swift" run-make-with-signing
 
     - name: Run make gate
-      if: ${{ inputs.run != 'false' && steps.validate.outputs.kind == 'make-target' }}
+      if: ${{ inputs.run != 'false' && steps.gate.outputs.kind == 'make-target' }}
       shell: bash
       env:
         SWIFT_MK_HELPER_ROOT: ${{ github.repository == 'agoodkind/swift-makefile' && '.' || '.swift-makefile' }}
         MAKE_TARGET: ${{ inputs.gate }}
-        MAKE_ARGS: ${{ inputs.make-args }}
-        CERT_SHA1: ${{ steps.cert-local.outputs.identity-sha1 || steps.cert-remote.outputs.identity-sha1 }}
-        CODE_SIGN_KEYCHAIN: ${{ steps.cert-local.outputs.keychain || steps.cert-remote.outputs.keychain }}
-        TEAM_ID: ${{ inputs.apple-team-id }}
-        PROVISIONING_PROFILE_SPECIFIER: ${{ steps.profile-local.outputs.profile-specifier || steps.profile-remote.outputs.profile-specifier }}
-        APPLE_NOTARY_KEY_BASE64: ${{ inputs.apple-notary-key-base64 }}
-        APPLE_NOTARY_KEY_ID: ${{ inputs.apple-notary-key-id }}
-        APPLE_NOTARY_ISSUER_ID: ${{ inputs.apple-notary-issuer-id }}
-      run: swift "${SWIFT_MK_HELPER_ROOT}/.github/actions/workflow-helper/workflow-helper.swift" run-make-with-signing
-
-    - name: Run verify
-      if: ${{ inputs.run != 'false' && inputs.gate == 'verify' && inputs.release-dry-run != 'true' }}
-      shell: bash
-      env:
-        SWIFT_MK_HELPER_ROOT: ${{ github.repository == 'agoodkind/swift-makefile' && '.' || '.swift-makefile' }}
-        MAKE_TARGET: verify
         MAKE_ARGS: ${{ inputs.make-args }}
         CERT_SHA1: ${{ steps.cert-local.outputs.identity-sha1 || steps.cert-remote.outputs.identity-sha1 }}
         CODE_SIGN_KEYCHAIN: ${{ steps.cert-local.outputs.keychain || steps.cert-remote.outputs.keychain }}
@@ -422,7 +403,7 @@ runs:
 
     - name: Run release build (swift-makefile)
       id: release-build-local
-      if: ${{ inputs.run != 'false' && (steps.validate.outputs.kind == 'release-build' || (inputs.gate == 'verify' && inputs.release-dry-run == 'true' && inputs.sign-release == 'true')) && github.repository == 'agoodkind/swift-makefile' }}
+      if: ${{ inputs.run != 'false' && (steps.gate.outputs.kind == 'release-build' || (inputs.gate == 'verify' && inputs.release-dry-run == 'true' && inputs.sign-release == 'true')) && github.repository == 'agoodkind/swift-makefile' }}
       uses: ./.github/actions/release-build
       with:
         make-args: ${{ inputs.make-args }}
@@ -440,7 +421,7 @@ runs:
 
     - name: Run release build
       id: release-build-remote
-      if: ${{ inputs.run != 'false' && (steps.validate.outputs.kind == 'release-build' || (inputs.gate == 'verify' && inputs.release-dry-run == 'true' && inputs.sign-release == 'true')) && github.repository != 'agoodkind/swift-makefile' }}
+      if: ${{ inputs.run != 'false' && (steps.gate.outputs.kind == 'release-build' || (inputs.gate == 'verify' && inputs.release-dry-run == 'true' && inputs.sign-release == 'true')) && github.repository != 'agoodkind/swift-makefile' }}
       uses: agoodkind/swift-makefile/.github/actions/release-build@main
       with:
         make-args: ${{ inputs.make-args }}
