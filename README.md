@@ -234,7 +234,7 @@ jobs:
 
 Key `_ci.yml` inputs: `skip-unchanged` (boolean, defaults to `true`), `extra-targets` (JSON array of optional bespoke make targets run after the shared required jobs), `targets` (legacy alias for `extra-targets`; built-in `build`, `test`, `lint`, `audit`, `build-check`, `quality-guard`, and quality subtargets are filtered out), `setup-target` (make target run before each required job and once before the extra-target batch), `make-args`, `brew-packages`, `runner`, `cache-profile`, `cache-version`, `import-signing-cert` + `signing-identity-name` + `apple-team-id` (real Developer ID builds), `extra-cache-paths`.
 
-Custom consumer jobs can call `agoodkind/swift-makefile/.github/actions/ci-gate@main` to run a built-in gate or any Make target on a prepared runner, or call `agoodkind/swift-makefile/.github/actions/release-build@main` directly after preparing a macOS runner and signing keychain.
+Custom consumer jobs can check out `agoodkind/swift-makefile` into `.swift-makefile` and call `./.swift-makefile/.github/actions/ci-gate` to run a built-in gate or any Make target on a prepared runner, or call `./.swift-makefile/.github/actions/release-build` directly after preparing a macOS runner and signing keychain.
 
 Release (`.github/workflows/release.yml` in the consumer):
 

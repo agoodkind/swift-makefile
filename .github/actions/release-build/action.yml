@@ -92,6 +92,7 @@ runs:
   using: composite
   steps:
     - name: Build release artifacts
+      id: build
       shell: bash
       env:
         BUILD_TARGET: ${{ inputs.build-target }}
@@ -110,28 +111,33 @@ runs:
         APPLE_NOTARY_KEY_BASE64: ${{ inputs.apple-notary-key-base64 }}
         APPLE_NOTARY_KEY_ID: ${{ inputs.apple-notary-key-id }}
         APPLE_NOTARY_ISSUER_ID: ${{ inputs.apple-notary-issuer-id }}
+        SBOM_SUBJECT_PATH: ${{ inputs.sbom-subject-path }}
+        NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
       run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" run-release-build
 
     - name: Generate SBOM
-      if: ${{ inputs.sbom-subject-path != '' }}
+      if: ${{ steps.build.outputs.generate_sbom == 'true' }}
       uses: anchore/sbom-action@v0.24.4
       with:
         path: ${{ inputs.sbom-subject-path }}
         format: spdx-json
-        output-file: ${{ inputs.dist-dir }}/sbom-${{ inputs.release-tag || inputs.artifact-version }}.spdx.json
+        output-file: ${{ steps.build.outputs.sbom_path }}
         upload-artifact: false
 
     - name: Resolve release artifacts
       id: artifacts
-      if: ${{ inputs.notarize-pattern != '' }}
+      if: ${{ steps.build.outputs.resolve_artifacts == 'true' }}
       shell: bash
       env:
         DIST_DIR: ${{ inputs.dist-dir }}
         NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
+        NOTARIZE: ${{ inputs.notarize }}
+        ATTEST: ${{ inputs.attest }}
+        SBOM_SUBJECT_PATH: ${{ inputs.sbom-subject-path }}
       run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" resolve-release-artifacts
 
     - name: Notarize and staple
-      if: ${{ inputs.notarize == 'true' && inputs.notarize-pattern != '' }}
+      if: ${{ steps.artifacts.outputs.notarize == 'true' }}
       shell: bash
       env:
         ARTIFACT_PATH: ${{ steps.artifacts.outputs.list }}
@@ -147,14 +153,14 @@ runs:
       run: swift "${GITHUB_ACTION_PATH}/../workflow-helper/workflow-helper.swift" refresh-checksums
 
     - name: Attest provenance
-      if: ${{ inputs.attest == 'true' && steps.artifacts.outputs.list != '' }}
+      if: ${{ steps.artifacts.outputs.attest_provenance == 'true' }}
       uses: actions/attest@v4.2.2
       with:
         subject-path: ${{ steps.artifacts.outputs.list }}
 
     - name: Attest SBOM
-      if: ${{ inputs.attest == 'true' && inputs.sbom-subject-path != '' && steps.artifacts.outputs.list != '' }}
+      if: ${{ steps.artifacts.outputs.attest_sbom == 'true' }}
       uses: actions/attest@v4.2.2
       with:
         subject-path: ${{ steps.artifacts.outputs.list }}
-        sbom-path: ${{ inputs.dist-dir }}/sbom-${{ inputs.release-tag || inputs.artifact-version }}.spdx.json
+        sbom-path: ${{ steps.build.outputs.sbom_path }}

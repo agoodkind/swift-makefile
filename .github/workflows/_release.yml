@@ -1,8 +1,5 @@
-# Reusable Swift release pipeline: meta -> build (+SBOM, notarize/staple,
-# attestations) -> publish. The make layer owns all build and publish logic
-# (release-meta / release-build / release-publish in swift-release.mk); this
-# workflow only orchestrates. Production signing and notarization silently no-op
-# when Apple secrets are absent. Ephemeral runs require the complete signing set.
+# Reusable Swift release pipeline: source -> meta -> build -> publish -> post-publish.
+# The make layer owns build and publish logic through swift-release.mk.
 name: Release
 
 on:
@@ -14,10 +11,6 @@ on:
       publish-runner:
         type: string
         default: ubuntu-latest
-      # Pull request dry runs execute every signed stage and stop before publish.
-      ephemeral:
-        type: boolean
-        default: false
       release-track:
         type: string
         default: ""
@@ -36,13 +29,6 @@ on:
       candidate-asset-pattern:
         type: string
         default: "*.dmg"
-      # Self-hosted macOS pool routing, shared with _ci.yml through the reusable
-      # _plan-runners.yml. When the broker reports capacity the macOS jobs (build,
-      # post-publish) run on local-pool-label; otherwise they fall back to inputs.runner.
-      # When the broker cannot serve, plan-runners routes to hosted before any job
-      # starts; a mid-run pool outage strands the job and the pool-watchdog cancels
-      # it, so a cancelled release is re-run manually rather than automatically.
-      # Set the URL to an empty string to force hosted.
       local-pool-capacity-url:
         type: string
         default: "https://darwin-gh-broker.silver-flare.com/capacity"
@@ -76,20 +62,15 @@ on:
       notarize:
         type: boolean
         default: true
-      # Globs evaluated inside dist-dir naming the artifacts to notarize.
       notarize-pattern:
         type: string
         default: "*.dmg *.zip *.pkg"
       attest:
         type: boolean
         default: true
-      # Path of the built product to SBOM-scan; empty skips the SBOM.
       sbom-subject-path:
         type: string
         default: ""
-      # Install a Developer ID provisioning profile before building, for apps with
-      # entitlements that require one (iCloud). Requires the
-      # APPLE_DEVELOPER_ID_PROFILE_BASE64 secret; silently skipped when absent.
       install-provisioning-profile:
         type: boolean
         default: false
@@ -99,14 +80,9 @@ on:
       apple-team-id:
         type: string
         default: ""
-      # Asset to verify after publish. __ARTIFACT_VERSION__ is replaced with the
-      # resolved artifact version. Empty skips the check.
       smoke-asset:
         type: string
         default: ""
-      # Executable the check finds inside the asset and runs. A consumer ships its
-      # own products, so it names the one that reports a version. Empty runs the
-      # engine's own binary, which is what a swift-mk release asset carries.
       smoke-binary:
         type: string
         default: ""
@@ -119,13 +95,12 @@ on:
       post-publish-timeout-minutes:
         type: number
         default: 45
-      # Work a consumer runs after its release is published. Empty skips it.
       post-publish-command:
         type: string
         default: ""
       post-publish-working-directory:
         type: string
-        default: ""
+        default: "."
       post-publish-node-version:
         type: string
         default: ""
@@ -155,12 +130,8 @@ on:
         required: false
       APPLE_NOTARY_ISSUER_ID:
         required: false
-      # Bearer token for the pool's guarded /capacity endpoint, passed through to
-      # _plan-runners.yml. Absent, the capacity check runs tokenless against the
-      # public endpoint.
       LOCAL_POOL_CAPACITY_TOKEN:
         required: false
-      # The caller assigns meaning to these neutral secret slots.
       POST_PUBLISH_SECRET_1:
         required: false
       POST_PUBLISH_SECRET_2:
@@ -171,20 +142,7 @@ on:
         required: false
 
 env:
-  # The swift-makefile bootstrap fetches swift.mk via `gh api`; unauthenticated
-  # fetches fail silently, so every consumer needs this token.
   GH_TOKEN: ${{ github.token }}
-  # Match CI diagnostics logging when the pull request carries the label.
-  SWIFT_MK_LOG_LEVEL: ${{ inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') && 'debug' || '' }}
-  # The same label makes the compilation cache report itself here as it does in CI.
-  # Each replayed compile prints the output file it served and the key it served it
-  # under, which is the only way to read the release build's hit rate out of a run
-  # rather than infer one from wall clock. Without these the release half of the
-  # pipeline is unmeasurable, so a release that recompiles a commit Verify already
-  # compiled looks identical to one that replays it. Off by default, because a warm
-  # build emits one remark per replayed output.
-  SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS: ${{ inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') && '1' || '' }}
-  SWIFT_MK_XCODE_CACHE_DIAGNOSTICS: ${{ inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') && '1' || '' }}
 
 concurrency:
   group: release-${{ github.repository }}
@@ -220,12 +178,6 @@ jobs:
           CANDIDATE_ASSET_PATTERN: ${{ inputs.candidate-asset-pattern }}
         run: bash .swift-makefile/.github/actions/resolve-release-source/resolve.sh
 
-  # Decide pool-or-hosted for the macOS jobs, reusing the same capacity check the
-  # CI gates use, so release is infra-agnostic. This runs the plan-runner action
-  # as a normal job, so the check reads `Release / swift / Route` with no reusable
-  # workflow tail. The job id stays `plan-runners` so build and post-publish keep
-  # their needs and their `build_label` output reference. The engine uses the
-  # local action after checkout; consumers fetch it via @main.
   plan-runners:
     name: Route Release Job
     needs: source
@@ -235,40 +187,34 @@ jobs:
     permissions:
       contents: read
     outputs:
-      build_label: ${{ steps.plan-local.outputs.label || steps.plan-remote.outputs.label }}
-      on_pool: ${{ steps.plan-local.outputs.on_pool || steps.plan-remote.outputs.on_pool }}
+      build_label: ${{ steps.plan.outputs.label }}
+      on_pool: ${{ steps.plan.outputs.on_pool }}
+      run_post_publish: ${{ steps.plan.outputs.run_post_publish }}
+      watch_post_publish: ${{ steps.plan.outputs.watch_post_publish }}
     steps:
-      - uses: actions/checkout@v7
-        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
-      - name: Route (swift-makefile)
-        id: plan-local
-        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
-        uses: ./.github/actions/plan-runner
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
         with:
-          runner: ${{ inputs.runner }}
-          local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          local-pool-label: ${{ inputs.local-pool-label }}
-          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
       - name: Route
-        id: plan-remote
-        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
-        uses: agoodkind/swift-makefile/.github/actions/plan-runner@main
+        id: plan
+        uses: ./.swift-makefile/.github/actions/plan-runner
         with:
           runner: ${{ inputs.runner }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
           local-pool-label: ${{ inputs.local-pool-label }}
           capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          smoke-asset: ${{ inputs.smoke-asset }}
+          post-publish-command: ${{ inputs.post-publish-command }}
 
   meta:
     name: Meta
     needs: source
     if: ${{ needs.source.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
-    # Run in the Swift toolchain image so the prebuilt Linux swift-mk can load
-    # libIndexStore.so.21.0, which ships only inside the toolchain. On a bare
-    # ubuntu runner the binary fails at load with "libIndexStore.so.21.0: cannot
-    # open shared object file" and release-meta exits 127. This matches the CI
-    # change-detection job, which runs the same binary in the same image.
     container: swift:6.3
     outputs:
       tag: ${{ steps.normalize.outputs.release_tag }}
@@ -279,43 +225,6 @@ jobs:
       build_version: ${{ steps.meta.outputs.build_version }}
       marketing_version: ${{ steps.meta.outputs.marketing_version }}
     steps:
-      - name: Require signed dry run credentials
-        if: inputs.ephemeral
-        shell: bash
-        env:
-          HAS_SIGNING_CERT: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' }}
-          HAS_SIGNING_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD != '' }}
-          HAS_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 != '' }}
-          HAS_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID != '' }}
-          HAS_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID != '' }}
-          HAS_TEAM_ID: ${{ inputs.apple-team-id != '' }}
-        run: |
-          set -euo pipefail
-
-          missing_credentials=()
-          if [[ "${HAS_SIGNING_CERT}" != "true" ]]; then
-              missing_credentials+=(APPLE_DEVELOPER_ID_P12_BASE64)
-          fi
-          if [[ "${HAS_SIGNING_PASSWORD}" != "true" ]]; then
-              missing_credentials+=(APPLE_DEVELOPER_ID_P12_PASSWORD)
-          fi
-          if [[ "${HAS_NOTARY_KEY}" != "true" ]]; then
-              missing_credentials+=(APPLE_NOTARY_KEY_BASE64)
-          fi
-          if [[ "${HAS_NOTARY_KEY_ID}" != "true" ]]; then
-              missing_credentials+=(APPLE_NOTARY_KEY_ID)
-          fi
-          if [[ "${HAS_NOTARY_ISSUER_ID}" != "true" ]]; then
-              missing_credentials+=(APPLE_NOTARY_ISSUER_ID)
-          fi
-          if [[ "${HAS_TEAM_ID}" != "true" ]]; then
-              missing_credentials+=(apple-team-id)
-          fi
-          if ((${#missing_credentials[@]} > 0)); then
-              printf 'signed release dry run requires: %s\n' "${missing_credentials[*]}" >&2
-              exit 1
-          fi
-
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -329,16 +238,9 @@ jobs:
           fetch-depth: 1
       - name: Trust the workspace for git
         shell: bash
-        # The container runs as root while actions/checkout writes each tree as the
-        # runner UID, so git refuses to operate ("detected dubious ownership") until
-        # every path is marked safe. release-meta reads git history to compute the
-        # version, so git must work here.
         run: git config --global --add safe.directory '*'
       - name: Install make
         shell: bash
-        # The swift:6.3 image ships the Swift toolchain but not make, and the
-        # consumer release-meta target is a make target. The bare ubuntu runner
-        # had make preinstalled; the container does not, so install it here.
         run: |
           set -euo pipefail
           apt-get update
@@ -360,15 +262,7 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           LEGACY_TAG: ${{ steps.meta.outputs.tag }}
           ARTIFACT_VERSION: ${{ steps.meta.outputs.artifact_version }}
-        run: |
-          set -euo pipefail
-
-          release_tag="${RELEASE_TAG:-${LEGACY_TAG:-}}"
-          artifact_version="${ARTIFACT_VERSION:-${release_tag//+/-}}"
-          {
-            printf 'release_tag=%s\n' "${release_tag}"
-            printf 'artifact_version=%s\n' "${artifact_version}"
-          } >> "${GITHUB_OUTPUT}"
+        run: bash .swift-makefile/.github/actions/resolve-release-source/normalize-meta.sh
 
   watch-build-queue:
     name: Watch Build Queue
@@ -413,241 +307,35 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.meta.outputs.source_sha }}
 
-      - name: Install brew packages
-        if: inputs.brew-packages != ''
-        shell: bash
-        env:
-          BREW_PACKAGES: ${{ inputs.brew-packages }}
-        run: |
-          set -euo pipefail
-
-          swift_mk_release_brew_lock() {
-              local release_status
-
-              release_status=$?
-              if [[ -n "${SWIFT_MK_BREW_LOCK_HELD:-}" ]]; then
-                  rmdir "${SWIFT_MK_BREW_LOCK_HELD}" 2>/dev/null || true
-                  SWIFT_MK_BREW_LOCK_HELD=""
-              fi
-              return "${release_status}"
-          }
-
-          trap swift_mk_release_brew_lock EXIT
-
-          swift_mk_brew_output_is_lock_contention() {
-              local output
-              local matched
-              local nocasematch_was_set
-
-              output=$1
-              matched=1
-              nocasematch_was_set=0
-              if shopt -q nocasematch; then
-                  nocasematch_was_set=1
-              fi
-
-              shopt -s nocasematch
-              if [[ "${output}" =~ already[[:space:]]+locked ]] \
-                  || [[ "${output}" =~ another[[:space:]]+active[[:space:]]+homebrew ]] \
-                  || [[ "${output}" =~ another[[:space:]].*process[[:space:]]+is[[:space:]]+already[[:space:]]+running ]]; then
-                  matched=0
-              fi
-              if ((nocasematch_was_set == 0)); then
-                  shopt -u nocasematch
-              fi
-              return "${matched}"
-          }
-
-          swift_mk_brew_retry_sleep_seconds() {
-              local attempt
-              local base_seconds
-              local cap_seconds
-              local sleep_seconds
-
-              attempt=$1
-              base_seconds=${SWIFT_MK_BREW_RETRY_BASE_SECONDS:-10}
-              cap_seconds=${SWIFT_MK_BREW_RETRY_CAP_SECONDS:-30}
-              sleep_seconds=$((attempt * base_seconds))
-              if ((sleep_seconds > cap_seconds)); then
-                  sleep_seconds=${cap_seconds}
-              fi
-              printf '%s\n' "${sleep_seconds}"
-          }
-
-          swift_mk_run_brew() {
-              case "${1:-}" in
-                  install | upgrade)
-                      HOMEBREW_NO_AUTO_UPDATE=1 brew "$@"
-                      ;;
-                  *)
-                      brew "$@"
-                      ;;
-              esac
-          }
-
-          swift_mk_brew_with_retries() {
-              local max_attempts
-              local max_wait_seconds
-              local start_seconds
-              local attempt
-              local brew_output
-              local brew_output_file
-              local brew_status
-              local sleep_seconds
-              local had_errexit
-              local had_pipefail
-
-              max_attempts=${SWIFT_MK_BREW_RETRY_MAX_ATTEMPTS:-6}
-              max_wait_seconds=${SWIFT_MK_BREW_RETRY_MAX_WAIT_SECONDS:-180}
-              start_seconds=${SECONDS}
-              attempt=1
-
-              while ((attempt <= max_attempts)); do
-                  brew_status=0
-                  if brew_output_file="$(mktemp "${TMPDIR:-/tmp}/swift-mk-brew.XXXXXX")"; then
-                      # Stream brew live to stderr while capturing it for the
-                      # lock-contention check. This runs under set -e and pipefail, so
-                      # disable both around the pipeline and restore them after, and read
-                      # brew's real status from PIPESTATUS[0] past the tee.
-                      had_errexit=""
-                      had_pipefail=""
-                      [[ $- == *e* ]] && had_errexit=1
-                      [[ -o pipefail ]] && had_pipefail=1
-                      set +e +o pipefail
-                      swift_mk_run_brew "$@" 2>&1 | tee "${brew_output_file}" >&2
-                      brew_status=${PIPESTATUS[0]}
-                      [[ -n "${had_errexit}" ]] && set -e
-                      [[ -n "${had_pipefail}" ]] && set -o pipefail
-                      brew_output="$(cat "${brew_output_file}")"
-                      rm -f "${brew_output_file}"
-                  else
-                      brew_output="$(swift_mk_run_brew "$@" 2>&1)" || brew_status=$?
-                      if [[ -n "${brew_output}" ]]; then
-                          printf '%s\n' "${brew_output}" >&2
-                      fi
-                  fi
-                  if ((brew_status == 0)); then
-                      return 0
-                  fi
-                  if ! swift_mk_brew_output_is_lock_contention "${brew_output}"; then
-                      return "${brew_status}"
-                  fi
-                  if ((attempt >= max_attempts)); then
-                      return "${brew_status}"
-                  fi
-
-                  sleep_seconds=$(swift_mk_brew_retry_sleep_seconds "${attempt}")
-                  if ((SECONDS - start_seconds + sleep_seconds > max_wait_seconds)); then
-                      return "${brew_status}"
-                  fi
-
-                  printf 'swift-mk: Homebrew lock contention; retrying brew %s in %s seconds (attempt %s/%s)\n' "${1:-command}" "${sleep_seconds}" "$((attempt + 1))" "${max_attempts}" >&2
-                  sleep "${sleep_seconds}"
-                  attempt=$((attempt + 1))
-              done
-
-              return "${brew_status}"
-          }
-
-          brew_locked() {
-              local lockdir
-              local timeout_seconds
-              local start_seconds
-              local brew_status
-
-              lockdir="${SWIFT_MK_BREW_LOCK_DIR:-/tmp/swift-mk-brew.lock.d}"
-              timeout_seconds=300
-              start_seconds="${SECONDS}"
-
-              while ! mkdir "${lockdir}" 2>/dev/null; do
-                  if ((SECONDS - start_seconds >= timeout_seconds)); then
-                      printf 'swift-mk: brew lock timed out after %s seconds; continuing without lock\n' "${timeout_seconds}" >&2
-                      swift_mk_brew_with_retries "$@"
-                      return $?
-                  fi
-                  sleep 1
-              done
-
-              SWIFT_MK_BREW_LOCK_HELD="${lockdir}"
-              brew_status=0
-              swift_mk_brew_with_retries "$@" || brew_status=$?
-              swift_mk_release_brew_lock
-              return "${brew_status}"
-          }
-
-          read -r -a brew_package_array <<< "${BREW_PACKAGES}"
-          brew_locked install "${brew_package_array[@]}"
-
-      - name: Setup Swift build env
-        if: github.repository == 'agoodkind/swift-makefile'
-        uses: ./.github/actions/setup-build-env
-        with:
-          xcode-version: ${{ inputs.xcode-version }}
-          github-token: ${{ github.token }}
-          # The release build populates dist/ through release-build; it never lints,
-          # so the lint toolchain (swift-format, swiftlint, periphery, osv-scanner) is
-          # not needed and installing it only slows the release.
-          install-lint-tools: "false"
-          # Name the gate so the compile-cache bucket participates: release-build is a
-          # compiling writer, and its restore keys fall back to the family pile Verify
-          # saved for the same dependencies, so a release replays those compiles
-          # instead of cold-building. Without a gate name the bucket is disabled and
-          # the release compiles everything from scratch on every run.
-          gate: release-build
-          cache-profile: ${{ inputs.cache-profile }}
-          cache-version: ${{ inputs.cache-version }}
-          extra-cache-paths: ${{ inputs.extra-cache-paths }}
-
-      - name: Setup Swift build env
-        if: github.repository != 'agoodkind/swift-makefile'
-        uses: agoodkind/swift-makefile/.github/actions/setup-build-env@main
-        with:
-          xcode-version: ${{ inputs.xcode-version }}
-          github-token: ${{ github.token }}
-          install-lint-tools: "false"
-          gate: release-build
-          cache-profile: ${{ inputs.cache-profile }}
-          cache-version: ${{ inputs.cache-version }}
-          extra-cache-paths: ${{ inputs.extra-cache-paths }}
-
-      - name: Checkout swift-makefile diagnostics
-        if: ${{ inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') && github.repository != 'agoodkind/swift-makefile' }}
+      - name: Check out the swift-makefile engine
         uses: actions/checkout@v7
         with:
-          repository: agoodkind/swift-makefile
-          ref: main
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: .swift-makefile
           fetch-depth: 1
 
-      - name: Start CI instrumentation
-        if: ${{ inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') }}
-        shell: bash
-        env:
-          SWIFT_MK_HELPER_ROOT: ${{ github.repository == 'agoodkind/swift-makefile' && '.' || '.swift-makefile' }}
-        run: bash "${SWIFT_MK_HELPER_ROOT}/.github/actions/ci-diagnostics/start.sh" "${RUNNER_TEMP}/ci-diagnostics" "${SWIFT_MK_HELPER_ROOT}"
-
-      # A release signs with Developer ID, whatever a repository's CI signs with,
-      # because an App Store certificate cannot sign something a person downloads.
-      #
-      # Two steps for one action, the same split the CI gate uses. This repository
-      # runs the copy in the branch under test, so a change to the action is
-      # exercised by the release dry run that ships it; every other repository runs
-      # the released copy. Referencing only @main would have this repository test
-      # the previous action against the current workflow, which fails whenever the
-      # two change together.
-      - name: Install signing certificate (swift-makefile)
-        id: cert-local
-        if: ${{ env.HAS_SIGNING == 'true' && github.repository == 'agoodkind/swift-makefile' }}
-        uses: ./.github/actions/import-signing-cert
+      - name: Install brew packages
+        if: ${{ inputs.brew-packages != '' }}
+        uses: ./.swift-makefile/.github/actions/install-brew-packages
         with:
-          developer-id-p12-base64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          developer-id-p12-password: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          identity-name: ${{ inputs.signing-identity-name }}
+          brew-packages: ${{ inputs.brew-packages }}
+
+      - name: Setup Swift build env
+        uses: ./.swift-makefile/.github/actions/setup-build-env
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          github-token: ${{ github.token }}
+          install-lint-tools: "false"
+          gate: release-build
+          cache-profile: ${{ inputs.cache-profile }}
+          cache-version: ${{ inputs.cache-version }}
+          extra-cache-paths: ${{ inputs.extra-cache-paths }}
 
       - name: Install signing certificate
-        id: cert-remote
-        if: ${{ env.HAS_SIGNING == 'true' && github.repository != 'agoodkind/swift-makefile' }}
-        uses: agoodkind/swift-makefile/.github/actions/import-signing-cert@main
+        id: cert
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        uses: ./.swift-makefile/.github/actions/import-signing-cert
         with:
           developer-id-p12-base64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
           developer-id-p12-password: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
@@ -656,34 +344,18 @@ jobs:
       - name: Install provisioning profile
         id: profile
         if: ${{ inputs.install-provisioning-profile && env.HAS_PROFILE == 'true' }}
-        uses: agoodkind/swift-makefile/.github/actions/install-provisioning-profile@main
+        uses: ./.swift-makefile/.github/actions/install-provisioning-profile
         with:
           profile-base64: ${{ secrets.APPLE_DEVELOPER_ID_PROFILE_BASE64 }}
 
-      # With the ci-diagnostics label, capture the signing keychain state and a
-      # direct codesign probe before the build, so a run that fails on the pool
-      # with "no identity found" carries the exact keychain lock state, key
-      # access control list, identity search results, and codesign errSec.
-      - name: Capture signing diagnostics
-        if: ${{ inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') && env.HAS_SIGNING == 'true' }}
-        shell: bash
-        env:
-          SWIFT_MK_HELPER_ROOT: ${{ github.repository == 'agoodkind/swift-makefile' && '.' || '.swift-makefile' }}
-          SIGNING_KEYCHAIN: ${{ steps.cert-local.outputs.keychain || steps.cert-remote.outputs.keychain }}
-          SIGNING_IDENTITY_SHA1: ${{ steps.cert-local.outputs.identity-sha1 || steps.cert-remote.outputs.identity-sha1 }}
-        run: |
-          bash "${SWIFT_MK_HELPER_ROOT}/.github/actions/ci-diagnostics/capture-signing.sh" \
-            "${RUNNER_TEMP}/ci-diagnostics" "${SIGNING_KEYCHAIN}" "${SIGNING_IDENTITY_SHA1}"
-
-      - name: Run release build (swift-makefile)
-        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
-        uses: ./.github/actions/release-build
-        with: &release-build-inputs
+      - name: Run release build
+        uses: ./.swift-makefile/.github/actions/release-build
+        with:
           build-target: ${{ inputs.build-target }}
           make-args: ${{ inputs.make-args }}
           dist-dir: ${{ inputs.dist-dir }}
-          cert-sha1: ${{ steps.cert-local.outputs.identity-sha1 || steps.cert-remote.outputs.identity-sha1 }}
-          code-sign-keychain: ${{ steps.cert-local.outputs.keychain || steps.cert-remote.outputs.keychain }}
+          cert-sha1: ${{ steps.cert.outputs.identity-sha1 }}
+          code-sign-keychain: ${{ steps.cert.outputs.keychain }}
           apple-team-id: ${{ inputs.apple-team-id }}
           provisioning-profile-specifier: ${{ steps.profile.outputs.profile-specifier }}
           release-tag: ${{ needs.meta.outputs.release_tag }}
@@ -692,36 +364,14 @@ jobs:
           artifact-version: ${{ needs.meta.outputs.artifact_version }}
           marketing-version: ${{ needs.meta.outputs.marketing_version }}
           current-project-version: ${{ needs.meta.outputs.build_version }}
-          notarize: ${{ (inputs.ephemeral || inputs.notarize) && env.HAS_NOTARY == 'true' }}
+          notarize: ${{ inputs.notarize && env.HAS_NOTARY == 'true' }}
           notarize-pattern: ${{ inputs.notarize-pattern }}
           apple-notary-key-base64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           sbom-subject-path: ${{ inputs.sbom-subject-path }}
-          attest: ${{ inputs.ephemeral || inputs.attest }}
+          attest: ${{ inputs.attest }}
 
-      - name: Run release build
-        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
-        uses: agoodkind/swift-makefile/.github/actions/release-build@main
-        with: *release-build-inputs
-
-      - name: Stop CI instrumentation
-        if: ${{ always() && inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') }}
-        shell: bash
-        env:
-          SWIFT_MK_HELPER_ROOT: ${{ github.repository == 'agoodkind/swift-makefile' && '.' || '.swift-makefile' }}
-        run: bash "${SWIFT_MK_HELPER_ROOT}/.github/actions/ci-diagnostics/stop.sh" "${RUNNER_TEMP}/ci-diagnostics"
-
-      - name: Upload CI instrumentation
-        if: ${{ always() && inputs.ephemeral && contains(github.event.pull_request.labels.*.name, 'ci-diagnostics') }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-diagnostics-release-${{ needs.plan-runners.outputs.build_label }}
-          path: ${{ runner.temp }}/ci-diagnostics
-          overwrite: true
-          if-no-files-found: ignore
-
-      # One artifact name for publish, whether or not notarization ran.
       - uses: actions/upload-artifact@v7
         with:
           name: release-dist-stapled-${{ needs.meta.outputs.tag }}
@@ -731,7 +381,6 @@ jobs:
   publish:
     name: Publish
     needs: [meta, build]
-    if: ${{ !inputs.ephemeral }}
     runs-on: ${{ inputs.publish-runner }}
     permissions:
       contents: write
@@ -740,8 +389,6 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.meta.outputs.source_sha }}
-      # The source checkout cleans the workspace. Check out swift-makefile into
-      # .swift-makefile afterward.
       - name: Check out the swift-makefile engine
         uses: actions/checkout@v7
         with:
@@ -753,7 +400,6 @@ jobs:
         with:
           name: release-dist-stapled-${{ needs.meta.outputs.tag }}
           path: ${{ inputs.dist-dir }}
-      # Fail before upload if an asset's digest differs from checksums.txt.
       - name: Verify release checksums
         shell: bash
         env:
@@ -770,7 +416,7 @@ jobs:
   watch-post-publish-queue:
     name: Watch Post-publish Queue
     needs: [meta, publish, plan-runners]
-    if: ${{ !inputs.ephemeral && (inputs.smoke-asset != '' || inputs.post-publish-command != '') && needs.plan-runners.outputs.on_pool == 'true' }}
+    if: ${{ needs.plan-runners.outputs.watch_post_publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -793,41 +439,29 @@ jobs:
   post-publish:
     name: Post-publish
     needs: [meta, publish, plan-runners]
-    if: ${{ !inputs.ephemeral && (inputs.smoke-asset != '' || inputs.post-publish-command != '') }}
-    # Routed like the build rather than pinned to inputs.runner, so this job takes
-    # whichever of the pool or a hosted runner the capacity check selected.
+    if: ${{ needs.plan-runners.outputs.run_post_publish == 'true' }}
     runs-on: ${{ needs.plan-runners.outputs.build_label }}
     timeout-minutes: ${{ inputs.post-publish-timeout-minutes }}
     permissions:
       contents: read
     env:
-      # Require a team id too: verify-release --require-signature checks the
-      # Developer ID team, so without apple-team-id the check would pass
-      # --require-signature but no --team-id and fail the missing-team-id guard.
       REQUIRE_SIGNATURE: ${{ inputs.notarize && inputs.apple-team-id != '' && secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_NOTARY_KEY_BASE64 != '' }}
     steps:
-      # The released commit, not the workflow ref. A stable promotion releases a
-      # candidate tag's commit, so a post-publish command reading this tree would
-      # otherwise run against different sources than the release it describes.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ needs.meta.outputs.source_sha }}
 
-      - name: Setup Swift build env
-        if: github.repository == 'agoodkind/swift-makefile'
-        uses: ./.github/actions/setup-build-env
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
         with:
-          xcode-version: ${{ inputs.xcode-version }}
-          github-token: ${{ github.token }}
-          install-lint-tools: "false"
-          cache-profile: ${{ inputs.cache-profile }}
-          cache-version: ${{ inputs.cache-version }}
-          extra-cache-paths: ${{ inputs.extra-cache-paths }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
 
       - name: Setup Swift build env
-        if: github.repository != 'agoodkind/swift-makefile'
-        uses: agoodkind/swift-makefile/.github/actions/setup-build-env@main
+        uses: ./.swift-makefile/.github/actions/setup-build-env
         with:
           xcode-version: ${{ inputs.xcode-version }}
           github-token: ${{ github.token }}
@@ -840,9 +474,6 @@ jobs:
         if: ${{ inputs.smoke-asset != '' }}
         shell: bash
         env:
-          # verify-release authenticates GitHub API calls with GH_TOKEN, so a
-          # private repo resolves and the check avoids the unauthenticated rate
-          # limit. Set it explicitly on the step rather than rely on inheritance.
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
@@ -850,49 +481,8 @@ jobs:
           ARTIFACT_VERSION: ${{ needs.meta.outputs.artifact_version }}
           RELEASE_BINARY: ${{ inputs.smoke-binary }}
           RELEASE_TEAM_ID: ${{ inputs.apple-team-id }}
-        run: |
-          set -euo pipefail
+        run: swift .swift-makefile/.github/actions/workflow-helper/workflow-helper.swift verify-published-release
 
-          release_asset="${RELEASE_ASSET_TEMPLATE//__ARTIFACT_VERSION__/${ARTIFACT_VERSION}}"
-          verify_args=(
-            verify-release
-            --repo "${RELEASE_REPO}"
-            --tag "${RELEASE_TAG}"
-            --asset "${release_asset}"
-          )
-          # Only pass --binary when the caller named one, so a caller that ships a
-          # swift-mk asset keeps the command's own default instead of an empty name
-          # that would match nothing in the mounted asset.
-          if [[ -n "${RELEASE_BINARY}" ]]; then
-            verify_args+=(--binary "${RELEASE_BINARY}")
-          fi
-          # Only pass --team-id when the caller set one. verify-release decides
-          # whether a team id is required from --require-signature, so passing an
-          # empty value would just feed it a blank team id to compare against.
-          if [[ -n "${RELEASE_TEAM_ID}" ]]; then
-            verify_args+=(--team-id "${RELEASE_TEAM_ID}")
-          fi
-          if [[ "${REQUIRE_SIGNATURE}" = "true" ]]; then
-            verify_args+=(--require-signature)
-          else
-            verify_args+=(--no-require-signature)
-          fi
-
-          attempt=1
-          max_attempts=5
-          while true; do
-            if "${SWIFT_MK_BIN}" "${verify_args[@]}"; then
-              exit 0
-            fi
-            if [[ "${attempt}" -ge "${max_attempts}" ]]; then
-              exit 1
-            fi
-            attempt=$((attempt + 1))
-            sleep 15
-          done
-
-      # Opt-in, because the pool image carries no node and the engine should not
-      # assume a post-publish command wants any particular runtime.
       - uses: actions/setup-node@v7
         if: ${{ inputs.post-publish-command != '' && inputs.post-publish-node-version != '' }}
         with:
@@ -901,24 +491,15 @@ jobs:
       - name: Run the consumer's post-publish command
         if: ${{ inputs.post-publish-command != '' }}
         shell: bash
-        working-directory: ${{ inputs.post-publish-working-directory || github.workspace }}
+        working-directory: ${{ inputs.post-publish-working-directory }}
         env:
           POST_PUBLISH_SECRET_1: ${{ secrets.POST_PUBLISH_SECRET_1 }}
           POST_PUBLISH_SECRET_2: ${{ secrets.POST_PUBLISH_SECRET_2 }}
           POST_PUBLISH_SECRET_3: ${{ secrets.POST_PUBLISH_SECRET_3 }}
           POST_PUBLISH_SECRET_4: ${{ secrets.POST_PUBLISH_SECRET_4 }}
-          # Read-only: the job grants contents: read, so a command that writes to
-          # the release needs a token of its own in one of the slots above.
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
           RELEASE_TRACK: ${{ needs.meta.outputs.release_track }}
           POST_PUBLISH_COMMAND: ${{ inputs.post-publish-command }}
-        run: |
-          set -euo pipefail
-
-          # -e and pipefail on the inner shell, because shell options do not
-          # cross an exec: without them a consumer's `a; b` reports green when
-          # a fails. -u is left off, since a command may legitimately reference
-          # an unset variable.
-          bash -eo pipefail -c "${POST_PUBLISH_COMMAND}"
+        run: bash -eo pipefail -c "${POST_PUBLISH_COMMAND}"

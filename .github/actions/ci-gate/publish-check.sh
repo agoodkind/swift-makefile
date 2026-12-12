@@ -20,7 +20,13 @@ publish_check() {
 
     check_name="$1"
     conclusion="$2"
-    head_sha="${HEAD_SHA:?HEAD_SHA is required}"
+    if [[ -n "${HEAD_SHA:-}" ]]; then
+        head_sha="${HEAD_SHA}"
+    elif [[ -n "${PR_HEAD_SHA:-}" ]]; then
+        head_sha="${PR_HEAD_SHA}"
+    else
+        head_sha="${GITHUB_SHA:?GITHUB_SHA is required}"
+    fi
     repository="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
     api_status=0
