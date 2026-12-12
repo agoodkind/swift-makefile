@@ -5,7 +5,7 @@ inputs:
   runner:
     description: Hosted runner label used as the fallback.
     required: false
-    default: macos-latest
+    default: xcode-27
   run:
     description: Whether downstream gate work should run.
     required: false
