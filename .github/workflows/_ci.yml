@@ -10,7 +10,7 @@ on:
     inputs:
       runner:
         type: string
-        default: macos-latest
+        default: xcode-27
       xcode-version:
         type: string
         default: latest-stable

@@ -7,7 +7,7 @@ on:
     inputs:
       runner:
         type: string
-        default: macos-latest
+        default: xcode-27
       publish-runner:
         type: string
         default: ubuntu-latest
