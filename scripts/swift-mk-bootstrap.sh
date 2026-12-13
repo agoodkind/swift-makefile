@@ -261,12 +261,15 @@ release_lock() {
 # .make/scripts/swift-mk-bootstrap.sh does not rewrite the file bash is reading.
 reexec_from_temp_copy() {
     local temp_copy
+
     if [[ -n "${SWIFT_MK_BOOTSTRAP_REEXEC:-}" ]]; then
         return 0
     fi
+
     if ! temp_copy=$(mktemp "${TMPDIR:-/tmp}/swift-mk-bootstrap.XXXXXXXX"); then
         return 1
     fi
+
     cp "$0" "${temp_copy}"
     chmod +x "${temp_copy}"
     SWIFT_MK_BOOTSTRAP_REEXEC=1 exec bash "${temp_copy}" "$@"
@@ -286,10 +289,12 @@ current_epoch_seconds() {
 
 format_age() {
     local seconds="$1"
+
     if (( seconds < 60 )); then
         printf '%ds' "${seconds}"
         return 0
     fi
+
     printf '%dm' "$(( seconds / 60 ))"
 }
 
@@ -313,15 +318,18 @@ read_kv_field() {
     local file_path="$1"
     local field_name="$2"
     local line
+
     if [[ ! -s "${file_path}" ]]; then
         return 1
     fi
+
     while IFS= read -r line; do
         if [[ "${line}" == "${field_name}="* ]]; then
             printf '%s' "${line#"${field_name}="}"
             return 0
         fi
     done < "${file_path}"
+
     return 1
 }
 
@@ -335,6 +343,7 @@ read_release_record_field() {
 
 write_marker() {
     local etag_value="$1"
+
     {
         printf 'ref=%s\n' "${SWIFT_MK_API_REF}"
         printf 'etag=%s\n' "${etag_value}"
@@ -350,16 +359,20 @@ write_marker() {
 marker_is_recent() {
     local recorded
     local now
+
     if ! recorded=$(read_marker_field "timestamp"); then
         return 1
     fi
+
     if [[ ! "${recorded}" =~ ^[0-9]+$ ]]; then
         return 1
     fi
+
     now=$(current_epoch_seconds)
     if (( recorded > now )); then
         return 1
     fi
+
     (( now - recorded <= REUSE_WINDOW_SECONDS ))
 }
 
@@ -406,12 +419,14 @@ ci_snapshot_reusable() {
 record_release() {
     local tag="$1"
     local record
+
     record=$(printf 'repo=%s\ntag=%s' "${SWIFT_MK_API_REPO}" "${tag}")
     if [[ -f "${RELEASE_RECORD_PATH}" ]]; then
         if [[ "$(cat "${RELEASE_RECORD_PATH}")" == "${record}" ]]; then
             return 0
         fi
     fi
+
     if ! printf '%s\n' "${record}" > "${RELEASE_RECORD_PATH}"; then
         printf 'error: could not write %s\n' "${RELEASE_RECORD_PATH}" >&2
         return 1
@@ -422,6 +437,7 @@ clear_release_record() {
     if [[ ! -e "${RELEASE_RECORD_PATH}" ]]; then
         return 0
     fi
+
     if ! rm -f "${RELEASE_RECORD_PATH}"; then
         printf 'error: could not remove %s\n' "${RELEASE_RECORD_PATH}" >&2
         return 1
@@ -432,10 +448,12 @@ clear_release_record() {
 
 required_assets() {
     local module_name
+
     printf '%s\n' "swift.mk"
     printf '%s\n' "Package.swift"
     printf '%s\n' "scripts/swift-mk-build.sh"
     printf '%s\n' "scripts/swift-mk-bootstrap.sh"
+
     for module_name in ${SWIFT_MK_MODULES}; do
         printf '%s\n' "${module_name}"
     done
@@ -445,6 +463,7 @@ assets_complete() {
     local base_dir="$1"
     local asset_name
     local asset_path
+
     while IFS= read -r asset_name; do
         asset_path="${base_dir}/${asset_name}"
         if [[ ! -f "${asset_path}" ]]; then
@@ -454,6 +473,7 @@ assets_complete() {
             return 1
         fi
     done < <(required_assets)
+
     return 0
 }
 
@@ -510,6 +530,7 @@ install_renamed_configs() {
     local pair
     local source_name
     local target_path
+
     for pair in \
         ".swiftlint.yml:${MAKE_DIR}/swiftlint.yml" \
         ".swift-format:${MAKE_DIR}/swift-format.json" \
@@ -517,14 +538,17 @@ install_renamed_configs() {
         "mise.toml:.config/mise/conf.d/swift-mk.toml"; do
         source_name="${pair%%:*}"
         target_path="${pair#*:}"
+
         if [[ ! -s "${MAKE_DIR}/${source_name}" ]]; then
             continue
         fi
+
         if ! mkdir -p "$(dirname "${target_path}")"; then
             printf 'warning: could not create %s for the renamed config copy; swift.mk will fetch %s over the network instead\n' \
                 "$(dirname "${target_path}")" "${target_path}" >&2
             continue
         fi
+
         if ! cp "${MAKE_DIR}/${source_name}" "${target_path}"; then
             printf 'warning: could not copy %s to %s; swift.mk will fetch it over the network instead\n' \
                 "${MAKE_DIR}/${source_name}" "${target_path}" >&2
@@ -676,9 +700,11 @@ serve_from_disk_with_warning() {
     local recorded
     local etag_value
     local now
+
     recorded=$(read_marker_field "timestamp")
     etag_value=$(read_marker_field "etag" || printf 'unknown')
     now=$(current_epoch_seconds)
+
     printf '%s\n' "swift-mk: upstream unreachable; serving the .make snapshot validated $(format_age $(( now - recorded ))) ago (etag ${etag_value}); validation curl exit ${validate_status}: $(stderr_sample "${log_path}"). Check network access to ${SWIFT_MK_CODELOAD_BASE}" >&2
 }
 
@@ -796,9 +822,11 @@ serve_recorded_release_with_warning() {
     local recorded
     local recorded_tag
     local now
+
     recorded=$(read_marker_field "timestamp")
     recorded_tag=$(read_release_record_field "tag")
     now=$(current_epoch_seconds)
+
     printf 'swift-mk: %s; serving release %s from .make, provisioned %s ago\n' \
         "${reason}" "${recorded_tag}" "$(format_age $(( now - recorded )))" >&2
 }
