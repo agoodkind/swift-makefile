@@ -159,6 +159,7 @@ jobs:
       release_track: ${{ steps.resolve.outputs.release_track }}
       source_sha: ${{ steps.resolve.outputs.source_sha }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
+      swift_image: ${{ steps.swift.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -166,6 +167,9 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .swift-makefile
           fetch-depth: 1
+      - name: Select the Linux Swift image
+        id: swift
+        run: cat .swift-makefile/.github/swift-image.env >> "$GITHUB_OUTPUT"
       - name: Resolve source
         id: resolve
         shell: bash
@@ -215,7 +219,7 @@ jobs:
     needs: source
     if: ${{ needs.source.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
-    container: swift:6.3
+    container: ${{ needs.source.outputs.swift_image }}
     outputs:
       tag: ${{ steps.normalize.outputs.release_tag }}
       release_tag: ${{ steps.normalize.outputs.release_tag }}
