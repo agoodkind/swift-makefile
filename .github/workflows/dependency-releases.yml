@@ -1,0 +1,47 @@
+name: Dependency releases
+
+on:
+  schedule:
+    - cron: '17 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-releases
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    if: github.ref == 'refs/heads/main'
+    environment: image-updates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/renovate
+      - name: Select Renovate
+        id: renovate
+        run: cat .github/renovate/image.env >> "$GITHUB_OUTPUT"
+      - name: Request access to this repository
+        uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.IMAGE_UPDATER_APP_ID }}
+          private-key: ${{ secrets.IMAGE_UPDATER_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Propose dependency updates
+        env:
+          RENOVATE_TOKEN: ${{ steps.app.outputs.token }}
+          RENOVATE_IMAGE: ${{ steps.renovate.outputs.image }}
+        run: >-
+          docker run --rm
+          --env RENOVATE_TOKEN
+          "$RENOVATE_IMAGE"
+          --onboarding=false
+          --require-config=required
+          "$GITHUB_REPOSITORY"

@@ -20,6 +20,8 @@ on:
       - "Package.resolved"
       - "scripts/swift-mk-build.sh"
       - "scripts/swift-mk-asset-key.sh"
+      - ".github/swift-image.env"
+      - ".github/workflows/_swift-image.yml"
       - ".github/workflows/publish-linux-swift-mk.yml"
   # Allow a manual rebuild-and-publish, e.g. after a base-image bump changes the runtime id.
   workflow_dispatch:
@@ -31,13 +33,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  swift-image:
+    uses: ./.github/workflows/_swift-image.yml
+
   # Build in the Swift container, which has the toolchain but not the GitHub CLI, then hand the
   # artifact to a host job that has gh. Splitting the two avoids installing gh into the
   # container image. This job only reads the repo and uploads a workflow artifact, so it needs
   # no write permission; the release write is confined to the publish job below.
   build:
+    needs: swift-image
     runs-on: ubuntu-latest
-    container: swift:6.3
+    container: ${{ needs.swift-image.outputs.image }}
     timeout-minutes: 30
     permissions:
       contents: read

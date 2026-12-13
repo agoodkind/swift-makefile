@@ -1,0 +1,28 @@
+name: Linux Swift image
+
+on:
+  workflow_call:
+    outputs:
+      image:
+        description: Swift container for Linux builds and checks.
+        value: ${{ jobs.select.outputs.image }}
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.swift.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/swift-image.env
+      - name: Select the Linux Swift image
+        id: swift
+        run: cat .github/swift-image.env >> "$GITHUB_OUTPUT"

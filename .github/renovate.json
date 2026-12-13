@@ -1,0 +1,60 @@
+{
+  "platformCommit": "enabled",
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "automerge": false,
+  "prConcurrentLimit": 1,
+  "prHourlyLimit": 1,
+  "enabledManagers": [
+    "custom.regex",
+    "swift"
+  ],
+  "includePaths": [
+    ".github/swift-image.env",
+    ".github/renovate/image.env",
+    ".github/actions/ci-diagnostics/watchdog.sh",
+    "mise.toml",
+    ".config/mise/conf.d/swift-mk.toml",
+    "Sources/SwiftMkCore/Resources/mise.toml",
+    "swiftcheck/.config/mise/conf.d/swift-mk.toml",
+    "swiftcheck/Package.swift"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/(?:swift-image|renovate\\/image)\\.env$/"
+      ],
+      "matchStrings": [
+        "(?m)^image=(?<depName>[^\\s:]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]{64})$"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|\\/)mise\\.toml$/",
+        "/(^|\\/)\\.config\\/mise\\/conf\\.d\\/swift-mk\\.toml$/"
+      ],
+      "matchStrings": [
+        "(?m)^tuist\\s*=\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "tuist/tuist"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/actions\\/ci-diagnostics\\/watchdog\\.sh$/"
+      ],
+      "matchStrings": [
+        "github\\.com/sparkle-project/Sparkle/releases/download/(?<currentValue>\\d+\\.\\d+\\.\\d+)/Sparkle-for-Swift-Package-Manager\\.zip"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "sparkle-project/Sparkle"
+    }
+  ],
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json"
+}

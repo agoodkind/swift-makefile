@@ -116,10 +116,14 @@ env:
   HOMEBREW_NO_REQUIRE_TAP_TRUST: "1"
 
 jobs:
+  swift-image:
+    uses: ./.github/workflows/_swift-image.yml
+
   changes:
     name: Changes
+    needs: swift-image
     runs-on: ubuntu-latest
-    container: swift:6.3
+    container: ${{ needs.swift-image.outputs.image }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       XDG_CACHE_HOME: /tmp/swiftpm-cache
