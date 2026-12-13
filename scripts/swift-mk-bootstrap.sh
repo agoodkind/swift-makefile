@@ -418,7 +418,6 @@ install_renamed_configs() {
         ".swiftlint.yml:${MAKE_DIR}/swiftlint.yml" \
         ".swift-format:${MAKE_DIR}/swift-format.json" \
         ".periphery.yml:${MAKE_DIR}/periphery.yml" \
-        "osv-scanner.toml:${MAKE_DIR}/osv-scanner.toml" \
         "mise.toml:.config/mise/conf.d/swift-mk.toml"; do
         source_name="${pair%%:*}"
         target_path="${pair#*:}"
@@ -607,7 +606,33 @@ write_marker() {
         printf 'ref=%s\n' "${SWIFT_MK_API_REF}"
         printf 'etag=%s\n' "${etag_value}"
         printf 'timestamp=%s\n' "$(current_epoch_seconds)"
+        if running_in_ci; then
+            printf 'run_id=%s\n' "${GITHUB_RUN_ID}"
+        fi
     } > "${MARKER_PATH}"
+}
+
+ci_snapshot_reusable() {
+    local recorded_run_id=""
+    local stored_ref=""
+    local recorded_tag=""
+    if ! running_in_ci; then
+        return 1
+    fi
+    if ! assets_complete "${MAKE_DIR}"; then
+        return 1
+    fi
+    recorded_run_id=$(read_marker_field "run_id" || printf '')
+    if [[ -z "${recorded_run_id}" || "${recorded_run_id}" != "${GITHUB_RUN_ID}" ]]; then
+        return 1
+    fi
+    stored_ref=$(read_marker_field "ref" || printf '')
+    if release_mode_selected; then
+        recorded_tag=$(read_release_record_field "tag" || printf '')
+        [[ -n "${recorded_tag}" && "${stored_ref}" == "${recorded_tag}" ]]
+        return
+    fi
+    [[ "${stored_ref}" == "${SWIFT_MK_API_REF}" ]]
 }
 
 # A GET probe would double the transfer after an upstream change by downloading
@@ -912,6 +937,12 @@ main() {
         fi
         printf '%s\n' "error: engine snapshot is missing a required asset" >&2
         return 1
+    fi
+
+    # Reuse the snapshot already provisioned earlier in this CI run so later
+    # Make stages in the same job do not re-download .make or reset its mtimes.
+    if ci_snapshot_reusable; then
+        return 0
     fi
 
     # Resolve the tag before snapshot validation. The source archive and binary

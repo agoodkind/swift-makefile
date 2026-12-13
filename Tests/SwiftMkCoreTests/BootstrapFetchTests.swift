@@ -462,6 +462,8 @@ func helperProvisionsUnconditionallyInCI() async throws {
     #expect(server.requests().count == 1)
     #expect(server.requests()[0].ifNoneMatch.isEmpty, "CI sent a conditional request")
     #expect(server.requests()[0].status == 200)
+    #expect(!result.stderr.contains("are identical (not copied)"))
+    #expect(!result.stderr.contains("could not copy .make/osv-scanner.toml"))
   }
 }
 
