@@ -1,6 +1,4 @@
 {
-  "onboarding": false,
-  "requireConfig": "ignored",
   "platformCommit": "enabled",
   "dependencyDashboard": {
     "enabled": false
@@ -10,9 +8,7 @@
   "prHourlyLimit": 1,
   "enabledManagers": [
     "custom.regex",
-    "dockerfile",
-    "swift",
-    "bundler"
+    "swift"
   ],
   "includePaths": [
     ".github/swift-image.env",
@@ -22,13 +18,7 @@
     ".config/mise/conf.d/swift-mk.toml",
     "Sources/SwiftMkCore/Resources/mise.toml",
     "swiftcheck/.config/mise/conf.d/swift-mk.toml",
-    "swiftcheck/Package.swift",
-    "Tools/Package.swift",
-    "Tools/Package.resolved",
-    "Gemfile",
-    "Gemfile.lock",
-    "**/Dockerfile",
-    "**/Dockerfile.*"
+    "swiftcheck/Package.swift"
   ],
   "customManagers": [
     {
@@ -64,34 +54,7 @@
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "sparkle-project/Sparkle"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^Tools\\/Package\\.swift$/"
-      ],
-      "matchStrings": [
-        "\\.package\\(url:\\s*\"https://github\\.com/(?<depName>Quick/Nimble|apple/swift-crypto)\\.git\",\\s*exact:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
-      ],
-      "datasourceTemplate": "github-tags",
-      "versioningTemplate": "semver"
     }
   ],
-  "packageRules": [
-    {
-      "matchManagers": [
-        "bundler"
-      ],
-      "rangeStrategy": "update-lockfile"
-    },
-    {
-      "matchManagers": [
-        "swift"
-      ],
-      "matchFileNames": [
-        "Tools/Package.swift"
-      ],
-      "enabled": false
-    }
-  ]
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json"
 }

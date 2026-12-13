@@ -1,4 +1,4 @@
-name: Swift dependency updates
+name: Dependency releases
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: swift-dependency-updates
+  group: dependency-releases
   cancel-in-progress: false
 
 jobs:
@@ -17,15 +17,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: image-updates
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        repository:
-          - swift-makefile
-          - lmd
-          - iphone-cell-tunnel
-          - macos-smc-fan
-          - macos-fan-curve
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,24 +25,23 @@ jobs:
       - name: Select Renovate
         id: renovate
         run: cat .github/renovate/image.env >> "$GITHUB_OUTPUT"
-      - name: Request access to one repository
+      - name: Request access to this repository
         uses: actions/create-github-app-token@v3
         id: app
         with:
           app-id: ${{ vars.IMAGE_UPDATER_APP_ID }}
           private-key: ${{ secrets.IMAGE_UPDATER_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ matrix.repository }}
+          repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
       - name: Propose dependency updates
         env:
           RENOVATE_TOKEN: ${{ steps.app.outputs.token }}
           RENOVATE_IMAGE: ${{ steps.renovate.outputs.image }}
-          REPOSITORY: ${{ github.repository_owner }}/${{ matrix.repository }}
         run: >-
           docker run --rm
-          --mount "type=bind,source=$GITHUB_WORKSPACE/.github/renovate,target=/config,readonly"
-          --env RENOVATE_CONFIG_FILE=/config/config.json
           --env RENOVATE_TOKEN
-          "$RENOVATE_IMAGE" "$REPOSITORY"
+          "$RENOVATE_IMAGE"
+          --onboarding=false
+          --require-config=required
+          "$GITHUB_REPOSITORY"
