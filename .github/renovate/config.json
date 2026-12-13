@@ -1,0 +1,97 @@
+{
+  "onboarding": false,
+  "requireConfig": "ignored",
+  "platformCommit": "enabled",
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "automerge": false,
+  "prConcurrentLimit": 1,
+  "prHourlyLimit": 1,
+  "enabledManagers": [
+    "custom.regex",
+    "dockerfile",
+    "swift",
+    "bundler"
+  ],
+  "includePaths": [
+    ".github/swift-image.env",
+    ".github/renovate/image.env",
+    ".github/actions/ci-diagnostics/watchdog.sh",
+    "mise.toml",
+    ".config/mise/conf.d/swift-mk.toml",
+    "Sources/SwiftMkCore/Resources/mise.toml",
+    "swiftcheck/.config/mise/conf.d/swift-mk.toml",
+    "swiftcheck/Package.swift",
+    "Tools/Package.swift",
+    "Tools/Package.resolved",
+    "Gemfile",
+    "Gemfile.lock",
+    "**/Dockerfile",
+    "**/Dockerfile.*"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/(?:swift-image|renovate\\/image)\\.env$/"
+      ],
+      "matchStrings": [
+        "(?m)^image=(?<depName>[^\\s:]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]{64})$"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|\\/)mise\\.toml$/",
+        "/(^|\\/)\\.config\\/mise\\/conf\\.d\\/swift-mk\\.toml$/"
+      ],
+      "matchStrings": [
+        "(?m)^tuist\\s*=\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "tuist/tuist"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/actions\\/ci-diagnostics\\/watchdog\\.sh$/"
+      ],
+      "matchStrings": [
+        "github\\.com/sparkle-project/Sparkle/releases/download/(?<currentValue>\\d+\\.\\d+\\.\\d+)/Sparkle-for-Swift-Package-Manager\\.zip"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "sparkle-project/Sparkle"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Tools\\/Package\\.swift$/"
+      ],
+      "matchStrings": [
+        "\\.package\\(url:\\s*\"https://github\\.com/(?<depName>Quick/Nimble|apple/swift-crypto)\\.git\",\\s*exact:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": [
+        "bundler"
+      ],
+      "rangeStrategy": "update-lockfile"
+    },
+    {
+      "matchManagers": [
+        "swift"
+      ],
+      "matchFileNames": [
+        "Tools/Package.swift"
+      ],
+      "enabled": false
+    }
+  ]
+}
