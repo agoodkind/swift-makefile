@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Provisions the swift-makefile engine snapshot into .make.
+# swift-mk-bootstrap.sh provisions the swift-makefile engine snapshot into .make.
 #
-# bootstrap.mk delegates fetching to this script so consumers pick up fetch
+# bootstrap.mk delegates fetching to this script so consumers receive fetch
 # policy updates without editing their own bootstrap.mk copy. Each provision
 # extracts a tarball into a temporary staging directory, verifies required
 # assets, and swaps the verified tree into .make before removing the old one.
 
 set -euo pipefail
 
-# ---------------------------------------------------------------------------
 # Configuration
-# ---------------------------------------------------------------------------
 
 SWIFT_MK_API_REPO="${SWIFT_MK_API_REPO:-agoodkind/swift-makefile}"
 SWIFT_MK_API_REF="${SWIFT_MK_API_REF:-main}"
@@ -31,8 +29,8 @@ INSTALLED_RELEASE_TAG_PATH="${MAKE_DIR}/swift-mk.release-tag"
 RELEASE_TAG_PATTERN='^[A-Za-z0-9._+-]+$'
 HTTP_FOUND_STATUS="302"
 
-# Network budgets: low-speed limits abort stalled connections in 3s while
-# max-time bounds slow but progressing links.
+# Low speed limits abort stalled connections in 3 seconds, and max time bounds
+# slow connections that continue transferring data.
 FETCH_CONNECT_TIMEOUT=2
 FETCH_SPEED_LIMIT=1024
 FETCH_SPEED_TIME=3
@@ -47,15 +45,14 @@ LOCK_OWNER_FILE=""
 PROC_STAT_START_FIELD_INDEX=19
 UNKNOWN_START_TOKEN="unknown"
 
-# ---------------------------------------------------------------------------
 # Process and lock management
-# ---------------------------------------------------------------------------
 
-# Store the per-consumer lock under TMPDIR rather than .make so 304 responses
-# do not change .make's modification time.
+# swift_mk_lock_dir places the per consumer lock under TMPDIR instead of .make
+# so HTTP 304 responses do not modify .make timestamps.
 swift_mk_lock_dir() {
     local consumer_path
     local digest
+
     consumer_path=$(pwd -P)
     if command -v shasum >/dev/null 2>&1; then
         digest=$(printf '%s' "${consumer_path}" | shasum | cut -d' ' -f1)
@@ -64,12 +61,13 @@ swift_mk_lock_dir() {
     else
         digest=$(printf '%s' "${consumer_path}" | tr -c 'A-Za-z0-9' '-')
     fi
+
     printf '%s/swift-mk-lock-%s' "${TMPDIR:-/tmp}" "${digest}"
 }
 LOCK_DIR=$(swift_mk_lock_dir)
 
-# Read a monotonic start token for a process (/proc ticks on Linux, ps lstart
-# on macOS) so PID reuse does not mistake a new process for a live lock holder.
+# process_start_token reads a process start token from /proc on Linux or ps
+# lstart on macOS so PID reuse does not mistake a new process for a live holder.
 process_start_token() {
     local pid="$1"
     local stat_path="/proc/${pid}/stat"
@@ -84,8 +82,8 @@ process_start_token() {
                 "${stat_path}" "${pid}" >&2
             return 1
         fi
-        # Field 2 (process name) can contain spaces and parentheses; strip through
-        # the last ')' so field 22 (start time) is at zero-based index 19.
+        # Field 2 can contain spaces and parentheses; stripping through the last
+        # closing parenthesis places field 22 (start time) at index 19.
         stat_text="${stat_text##*)}"
         read -r -a stat_fields <<<"${stat_text}"
         printf '%s' "${stat_fields[PROC_STAT_START_FIELD_INDEX]:-}"
@@ -102,7 +100,8 @@ process_start_token() {
     return 0
 }
 
-# Check whether an existing lock owner record belongs to a still-running holder.
+# record_is_live checks whether an existing lock owner record belongs to a
+# running holder.
 record_is_live() {
     local record_name="$1"
     local record_pid="$2"
@@ -115,24 +114,30 @@ record_is_live() {
     if [[ "${record_name}" == "pid" ]]; then
         return 0
     fi
+
     record_token="${record_name#owner.*.}"
     record_token="${record_token%%.*}"
     if [[ "${record_token}" == "${UNKNOWN_START_TOKEN}" ]]; then
         return 0
     fi
+
     if ! current_token=$(process_start_token "${record_pid}"); then
         return 0
     fi
-    if [[ -z "${current_token}" || "${current_token}" == "${record_token}" ]]; then
+    if [[ -z "${current_token}" ]]; then
+        return 0
+    fi
+    if [[ "${current_token}" == "${record_token}" ]]; then
         return 0
     fi
     return 1
 }
 
-# Serialize concurrent parses of one consumer directory using owner files in
-# LOCK_DIR (macOS does not ship flock). Each contender writes an owner file
-# named owner.<pid>.<start_token>.<random> and proceeds only when it is the
-# sole owner record. Dead holders are reclaimed via kill -0 and start tokens.
+# acquire_lock serializes concurrent parses of one consumer directory using
+# owner files in LOCK_DIR because macOS does not ship flock. Each contender
+# writes an owner file named owner.<pid>.<start_token>.<random> and proceeds
+# only when its file is the sole owner record. acquire_lock reclaims dead
+# holders by checking kill -0 and process start tokens.
 acquire_lock() {
     local wait_started_seconds="${SECONDS}"
     local mkdir_error=""
@@ -148,7 +153,10 @@ acquire_lock() {
     local non_numeric_record=""
     local -a other_records=()
 
-    if ! own_token=$(process_start_token "$$") || [[ -z "${own_token}" ]]; then
+    if ! own_token=$(process_start_token "$$"); then
+        own_token="${UNKNOWN_START_TOKEN}"
+    fi
+    if [[ -z "${own_token}" ]]; then
         own_token="${UNKNOWN_START_TOKEN}"
     fi
 
@@ -180,7 +188,10 @@ acquire_lock() {
         other_records=()
         other_count=0
         for record_path in "${LOCK_DIR}"/owner.* "${LOCK_DIR}/pid"; do
-            if [[ ! -e "${record_path}" || "${record_path}" == "${LOCK_OWNER_FILE}" ]]; then
+            if [[ ! -e "${record_path}" ]]; then
+                continue
+            fi
+            if [[ "${record_path}" == "${LOCK_OWNER_FILE}" ]]; then
                 continue
             fi
             other_records[other_count]="${record_path}"
@@ -231,7 +242,7 @@ acquire_lock() {
             return 1
         fi
 
-        # Jitter retry intervals so concurrent waiters do not stay in lockstep.
+        # Randomize retry intervals so concurrent waiters do not stay in lockstep.
         sleep "1.$(( RANDOM % 10 ))"
     done
 }
@@ -240,21 +251,22 @@ release_lock() {
     if [[ -n "${LOCK_OWNER_FILE}" ]]; then
         rm -f "${LOCK_OWNER_FILE}"
     fi
+    # Best effort cleanup because another waiter can recreate or occupy LOCK_DIR.
     rmdir "${LOCK_DIR}" 2>/dev/null || true
 }
 
-# ---------------------------------------------------------------------------
-# Re-execution and utilities
-# ---------------------------------------------------------------------------
+# Reexecution and utilities
 
-# Execute from a temporary copy so replacing .make/scripts/swift-mk-bootstrap.sh
-# does not rewrite the file bash is currently reading.
+# reexec_from_temp_copy executes a temporary copy so replacing
+# .make/scripts/swift-mk-bootstrap.sh does not rewrite the file bash is reading.
 reexec_from_temp_copy() {
     local temp_copy
     if [[ -n "${SWIFT_MK_BOOTSTRAP_REEXEC:-}" ]]; then
         return 0
     fi
-    temp_copy=$(mktemp "${TMPDIR:-/tmp}/swift-mk-bootstrap.XXXXXXXX") || return 1
+    if ! temp_copy=$(mktemp "${TMPDIR:-/tmp}/swift-mk-bootstrap.XXXXXXXX"); then
+        return 1
+    fi
     cp "$0" "${temp_copy}"
     chmod +x "${temp_copy}"
     SWIFT_MK_BOOTSTRAP_REEXEC=1 exec bash "${temp_copy}" "$@"
@@ -281,16 +293,22 @@ format_age() {
     printf '%dm' "$(( seconds / 60 ))"
 }
 
-# Match Build.runsInlineGates: GITHUB_ACTIONS alone does not identify a CI run.
+# running_in_ci matches Build.runsInlineGates because GITHUB_ACTIONS alone does
+# not identify a CI run.
 running_in_ci() {
-    [[ "${GITHUB_ACTIONS:-}" == "true" && -n "${GITHUB_RUN_ID:-}" ]]
+    if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+        return 1
+    fi
+    if [[ -z "${GITHUB_RUN_ID:-}" ]]; then
+        return 1
+    fi
+    return 0
 }
 
-# ---------------------------------------------------------------------------
-# Key-value markers and release records
-# ---------------------------------------------------------------------------
+# Key value markers and release records
 
-# Extract a key=value field from a plain text file without evaluating shell code.
+# read_kv_field extracts a key=value field from a plain text file without
+# evaluating shell code.
 read_kv_field() {
     local file_path="$1"
     local field_name="$2"
@@ -327,7 +345,8 @@ write_marker() {
     } > "${MARKER_PATH}"
 }
 
-# Reject future timestamps so a backward clock jump cannot extend reuse.
+# marker_is_recent rejects future timestamps so a backward clock jump cannot
+# extend reuse.
 marker_is_recent() {
     local recorded
     local now
@@ -344,35 +363,54 @@ marker_is_recent() {
     (( now - recorded <= REUSE_WINDOW_SECONDS ))
 }
 
-# Reuse a snapshot already provisioned earlier in the same GITHUB_RUN_ID so
-# later Make stages in one job do not re-download .make or reset its mtimes.
+# ci_snapshot_reusable checks whether .make already contains a validated
+# snapshot from the current GITHUB_RUN_ID so later Make stages do not download
+# .make again or reset its timestamps.
 ci_snapshot_reusable() {
     local recorded_run_id=""
     local stored_ref=""
     local recorded_tag=""
-    if ! running_in_ci || ! assets_complete "${MAKE_DIR}"; then
+
+    if ! running_in_ci; then
         return 1
     fi
+    if ! assets_complete "${MAKE_DIR}"; then
+        return 1
+    fi
+
     recorded_run_id=$(read_marker_field "run_id" || printf '')
-    if [[ -z "${recorded_run_id}" || "${recorded_run_id}" != "${GITHUB_RUN_ID}" ]]; then
+    if [[ -z "${recorded_run_id}" ]]; then
         return 1
     fi
+    if [[ "${recorded_run_id}" != "${GITHUB_RUN_ID}" ]]; then
+        return 1
+    fi
+
     stored_ref=$(read_marker_field "ref" || printf '')
     if release_mode_selected; then
         recorded_tag=$(read_release_record_field "tag" || printf '')
-        [[ -n "${recorded_tag}" && "${stored_ref}" == "${recorded_tag}" ]]
-        return
+        if [[ -n "${recorded_tag}" && "${stored_ref}" == "${recorded_tag}" ]]; then
+            return 0
+        fi
+        return 1
     fi
-    [[ "${stored_ref}" == "${SWIFT_MK_API_REF}" ]]
+
+    if [[ "${stored_ref}" == "${SWIFT_MK_API_REF}" ]]; then
+        return 0
+    fi
+    return 1
 }
 
-# Avoid rewriting an unchanged release record so 304 responses do not modify .make.
+# record_release skips writing an unchanged record so HTTP 304 responses do not
+# modify .make.
 record_release() {
     local tag="$1"
     local record
     record=$(printf 'repo=%s\ntag=%s' "${SWIFT_MK_API_REPO}" "${tag}")
-    if [[ -f "${RELEASE_RECORD_PATH}" && "$(cat "${RELEASE_RECORD_PATH}")" == "${record}" ]]; then
-        return 0
+    if [[ -f "${RELEASE_RECORD_PATH}" ]]; then
+        if [[ "$(cat "${RELEASE_RECORD_PATH}")" == "${record}" ]]; then
+            return 0
+        fi
     fi
     if ! printf '%s\n' "${record}" > "${RELEASE_RECORD_PATH}"; then
         printf 'error: could not write %s\n' "${RELEASE_RECORD_PATH}" >&2
@@ -390,9 +428,7 @@ clear_release_record() {
     fi
 }
 
-# ---------------------------------------------------------------------------
 # Asset verification and staging
-# ---------------------------------------------------------------------------
 
 required_assets() {
     local module_name
@@ -411,7 +447,10 @@ assets_complete() {
     local asset_path
     while IFS= read -r asset_name; do
         asset_path="${base_dir}/${asset_name}"
-        if [[ ! -f "${asset_path}" || ! -s "${asset_path}" ]]; then
+        if [[ ! -f "${asset_path}" ]]; then
+            return 1
+        fi
+        if [[ ! -s "${asset_path}" ]]; then
             return 1
         fi
     done < <(required_assets)
@@ -448,6 +487,7 @@ stage_fetch_and_verify() {
         printf 'error: could not create %s\n' "${stage_dir}" >&2
         return 1
     fi
+
     tar -xzf "${stage_root}/snapshot.tar.gz" -C "${stage_dir}" --strip-components 1 \
         2>"${tar_log}" || tar_status=$?
     if [[ ${tar_status} -ne 0 ]]; then
@@ -455,6 +495,7 @@ stage_fetch_and_verify() {
             "${tar_status}" "$(stderr_sample "${tar_log}")" >&2
         return 1
     fi
+
     if ! assets_complete "${stage_dir}"; then
         printf 'error: fetched snapshot is missing a required asset\n' >&2
         return 1
@@ -462,9 +503,9 @@ stage_fetch_and_verify() {
     return 0
 }
 
-# Copy bundled config dotfiles to the renamed paths swift.mk expects. Failures
-# warn instead of rolling back because swift.mk falls back to fetching missing
-# config targets over the network.
+# install_renamed_configs copies bundled config dotfiles to the renamed paths
+# swift.mk expects. Copy failures emit warnings instead of rolling back because
+# swift.mk downloads missing config targets over the network.
 install_renamed_configs() {
     local pair
     local source_name
@@ -491,10 +532,10 @@ install_renamed_configs() {
     done
 }
 
-# Stage the verified snapshot beside .make, copy over live runtime state (kept
-# in sync with snapshot_clear_engine in scripts/swift-mk-sync.sh), and swap
-# atomically with mv. Every fallible step checks its exit status explicitly
-# because bash suppresses set -e inside `if provision; then`.
+# install_from_stage stages the verified snapshot beside .make, copies live
+# runtime state (matching snapshot_clear_engine in scripts/swift-mk-sync.sh),
+# and swaps the staged tree into .make with mv. Every fallible step checks its
+# exit status explicitly because bash suppresses set -e inside if conditions.
 install_from_stage() {
     local stage_dir="$1"
     local next_dir="${MAKE_DIR}.next"
@@ -527,7 +568,7 @@ install_from_stage() {
     fi
 
     if [[ -d "${MAKE_DIR}" ]]; then
-        # Capture find output and check its status before reading so a find
+        # Capture find output and check its exit status before reading so a find
         # failure cannot silently drop build.lock or .gate during the swap.
         if ! find "${MAKE_DIR}" -mindepth 1 -maxdepth 1 \
             \( -name logs -o -name build.lock -o -name swift-mk -o -name swift-mk.key \
@@ -560,7 +601,7 @@ install_from_stage() {
         return 1
     fi
 
-    # Best-effort chmod; any non-executable script fails loudly when invoked.
+    # Best effort chmod because invoking a nonexecutable script fails loudly.
     find "${next_dir}/scripts" -type f -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
 
     if ! assets_complete "${next_dir}"; then
@@ -600,12 +641,11 @@ install_from_stage() {
     return 0
 }
 
-# ---------------------------------------------------------------------------
 # Upstream validation and release discovery
-# ---------------------------------------------------------------------------
 
-# Probe upstream with HEAD and If-None-Match so a 304 avoids downloading the
-# archive body. Uses Bash 3.2-safe array expansion under set -u.
+# validate_upstream probes upstream with HEAD and If-None-Match so HTTP 304
+# skips downloading the archive body. The array expansion remains safe under
+# set -u in Bash 3.2.
 validate_upstream() {
     local known_etag="$1"
     local log_path="$2"
@@ -642,22 +682,32 @@ serve_from_disk_with_warning() {
     printf '%s\n' "swift-mk: upstream unreachable; serving the .make snapshot validated $(format_age $(( now - recorded ))) ago (etag ${etag_value}); validation curl exit ${validate_status}: $(stderr_sample "${log_path}"). Check network access to ${SWIFT_MK_CODELOAD_BASE}" >&2
 }
 
-# Published engine binaries target Darwin arm64 on the unpinned default ref.
+# release_mode_selected enables prebuilt Darwin arm64 engine binaries on the
+# unpinned default ref.
 release_mode_selected() {
-    if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
+    if [[ "$(uname -s)" != "Darwin" ]]; then
         return 1
     fi
-    if [[ -n "${SWIFT_MK_DEV_DIR}" || -n "${SWIFT_MK_BUILD_REPO}" ]]; then
+    if [[ "$(uname -m)" != "arm64" ]]; then
         return 1
     fi
-    if [[ "${SWIFT_MK_API_REF}" != "${DEFAULT_API_REF}" || "${SWIFT_MK_API_REF_PINNED}" == "1" ]]; then
+    if [[ -n "${SWIFT_MK_DEV_DIR}" ]]; then
+        return 1
+    fi
+    if [[ -n "${SWIFT_MK_BUILD_REPO}" ]]; then
+        return 1
+    fi
+    if [[ "${SWIFT_MK_API_REF}" != "${DEFAULT_API_REF}" ]]; then
+        return 1
+    fi
+    if [[ "${SWIFT_MK_API_REF_PINNED}" == "1" ]]; then
         return 1
     fi
     return 0
 }
 
-# Resolve the latest stable release tag via GitHub's /releases/latest redirect,
-# avoiding REST API rate limits. Writes failure reasons to reason_path.
+# resolve_latest_release_tag follows GitHub's /releases/latest redirect to avoid
+# REST API rate limits and writes failure details to reason_path.
 resolve_latest_release_tag() {
     local log_path="$1"
     local reason_path="$2"
@@ -687,7 +737,12 @@ resolve_latest_release_tag() {
     fi
 
     tag="${location##*/releases/tag/}"
-    if [[ "${tag}" == "${location}" || ! "${tag}" =~ ${RELEASE_TAG_PATTERN} ]]; then
+    if [[ "${tag}" == "${location}" ]]; then
+        printf 'latest release lookup for %s redirected to %s, which does not name a release tag' \
+            "${url}" "${location}" > "${reason_path}"
+        return 1
+    fi
+    if [[ ! "${tag}" =~ ${RELEASE_TAG_PATTERN} ]]; then
         printf 'latest release lookup for %s redirected to %s, which does not name a release tag' \
             "${url}" "${location}" > "${reason_path}"
         return 1
@@ -701,18 +756,26 @@ recorded_release_reusable() {
     local installed_tag
     local marker_ref
 
-    if running_in_ci || [[ ! -f "${INSTALLED_RELEASE_TAG_PATH}" ]]; then
+    if running_in_ci; then
         return 1
     fi
+    if [[ ! -f "${INSTALLED_RELEASE_TAG_PATH}" ]]; then
+        return 1
+    fi
+
     if ! recorded_repo=$(read_release_record_field "repo"); then
         return 1
     fi
     if ! recorded_tag=$(read_release_record_field "tag"); then
         return 1
     fi
-    if [[ "${recorded_repo}" != "${SWIFT_MK_API_REPO}" || -z "${recorded_tag}" ]]; then
+    if [[ "${recorded_repo}" != "${SWIFT_MK_API_REPO}" ]]; then
         return 1
     fi
+    if [[ -z "${recorded_tag}" ]]; then
+        return 1
+    fi
+
     installed_tag=$(cat "${INSTALLED_RELEASE_TAG_PATH}")
     if [[ "${installed_tag}" != "${recorded_tag}" ]]; then
         return 1
@@ -721,6 +784,7 @@ recorded_release_reusable() {
     if [[ "${marker_ref}" != "${recorded_tag}" ]]; then
         return 1
     fi
+
     if ! assets_complete "${MAKE_DIR}"; then
         return 1
     fi
@@ -739,11 +803,10 @@ serve_recorded_release_with_warning() {
         "${reason}" "${recorded_tag}" "$(format_age $(( now - recorded )))" >&2
 }
 
-# ---------------------------------------------------------------------------
 # Provisioning and entry point
-# ---------------------------------------------------------------------------
 
-# Run staging inside a subshell so its EXIT trap removes stage_root exactly once.
+# provision runs staging inside a subshell so its EXIT trap removes stage_root
+# once when the subshell exits.
 provision() {
     local stage_root
     local stage_dir
@@ -779,10 +842,12 @@ ensure_snapshot() {
     local validate_status=0
     local validation_log=""
 
-    if ! running_in_ci && assets_complete "${MAKE_DIR}"; then
-        stored_ref=$(read_marker_field "ref" || printf '')
-        if [[ "${stored_ref}" == "${SWIFT_MK_API_REF}" ]]; then
-            known_etag=$(read_marker_field "etag" || printf '')
+    if ! running_in_ci; then
+        if assets_complete "${MAKE_DIR}"; then
+            stored_ref=$(read_marker_field "ref" || printf '')
+            if [[ "${stored_ref}" == "${SWIFT_MK_API_REF}" ]]; then
+                known_etag=$(read_marker_field "etag" || printf '')
+            fi
         fi
     fi
 
@@ -798,10 +863,14 @@ ensure_snapshot() {
         fi
     fi
 
-    if ! running_in_ci && [[ -n "${known_etag}" && -z "${status_code}" ]] && marker_is_recent; then
-        serve_from_disk_with_warning "${validate_status}" "${validation_log}"
-        rm -f "${validation_log}"
-        return 0
+    if ! running_in_ci; then
+        if [[ -n "${known_etag}" && -z "${status_code}" ]]; then
+            if marker_is_recent; then
+                serve_from_disk_with_warning "${validate_status}" "${validation_log}"
+                rm -f "${validation_log}"
+                return 0
+            fi
+        fi
     fi
 
     if [[ -n "${validation_log}" ]]; then
