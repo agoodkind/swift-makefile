@@ -135,7 +135,7 @@ capture_stall() {
             http://ocsp.apple.com || true
         curl -sL --max-time 20 -o /dev/null \
             -w '%{http_code} %{time_total}s ip=%{remote_ip}\n' \
-            https://github.com/sparkle-project/Sparkle/releases/download/2.9.4/Sparkle-for-Swift-Package-Manager.zip || true
+            https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip || true
     } > "$out_dir/reach-$tag.txt" 2>&1
 }
 
