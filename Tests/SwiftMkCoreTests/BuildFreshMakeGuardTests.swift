@@ -57,6 +57,39 @@ enum BuildFreshMakeGuardTests {
     }
   }
 
+  @Test
+  static func missingKeyFileRunsTheCheckWithoutABuild() throws {
+    try withGuardConsumer { consumer in
+      try consumer.buildAndSettle(["CONFIG=Debug", "TAG=one"])
+      try consumer.removeKeyFile()
+
+      let result = consumer.runMake(["CONFIG=Debug", "TAG=one"])
+
+      try #require(result.status == 0, "make build failed: \(result.combined)")
+      let log = try consumer.engineLog()
+      #expect(log.contains("engine:build-fresh check"))
+      #expect(!log.contains("engine:build "))
+    }
+  }
+
+  @Test
+  static func returnToABuiltVariantSkipsTheBuild() throws {
+    try withGuardConsumer { consumer in
+      let debug = ["CONFIG=Debug", "SWIFT_MK_FRESH_VARIANT=Debug"]
+      try consumer.build(debug)
+      try consumer.build(["CONFIG=Release", "SWIFT_MK_FRESH_VARIANT=Release"])
+      try consumer.settleTimes(variants: ["Debug", "Release"])
+      try consumer.markMakefileNewerThanRecords()
+
+      let result = consumer.runMake(debug)
+
+      try #require(result.status == 0, "make build failed: \(result.combined)")
+      let log = try consumer.engineLog()
+      #expect(log.contains("engine:build-fresh check"))
+      #expect(!log.contains("engine:build "))
+    }
+  }
+
   private static func withGuardConsumer(_ body: (GuardConsumer) throws -> Void) throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
       "swift-mk-fresh-guard-\(UUID().uuidString)", isDirectory: true)
@@ -69,18 +102,19 @@ enum BuildFreshMakeGuardTests {
 
 private let inputTime = Date(timeIntervalSince1970: 946_684_800)
 private let recordTime = inputTime.addingTimeInterval(3_600)
+private let churnTime = recordTime.addingTimeInterval(3_600)
 
 private struct GuardConsumer {
   let product: URL
 
   private let root: URL
   private let engineLogFile: URL
-  private let recordFile: URL
+  private let recordDirectory: URL
 
   init(directory: URL) throws {
     root = directory.appendingPathComponent("consumer", isDirectory: true)
     engineLogFile = directory.appendingPathComponent("engine.log")
-    recordFile = root.appendingPathComponent(".make/.build/last-success")
+    recordDirectory = root.appendingPathComponent(".make/.build", isDirectory: true)
     product = root.appendingPathComponent(".build/product")
 
     let manager = FileManager.default
@@ -101,6 +135,11 @@ private struct GuardConsumer {
     try manager.copyItem(
       at: repository.appendingPathComponent("swift-build.mk"),
       to: root.appendingPathComponent("swift-build.mk"))
+    let scripts = root.appendingPathComponent("scripts", isDirectory: true)
+    try manager.createDirectory(at: scripts, withIntermediateDirectories: true)
+    try manager.copyItem(
+      at: repository.appendingPathComponent("scripts/swift-mk-fresh-key.sh"),
+      to: scripts.appendingPathComponent("swift-mk-fresh-key.sh"))
   }
 
   func runMake(_ variables: [String]) -> Shell.Result {
@@ -116,14 +155,18 @@ private struct GuardConsumer {
       "/usr/bin/make", ["-C", root.path, "build"] + variables, environment: environment)
   }
 
-  func buildAndSettle(_ variables: [String]) throws {
+  func build(_ variables: [String]) throws {
     let result = runMake(variables)
     try #require(result.status == 0, "initial make build failed: \(result.combined)")
     try #require(try engineLog().contains("engine:build "))
+  }
+
+  func buildAndSettle(_ variables: [String]) throws {
+    try build(variables)
     try settleTimes()
   }
 
-  func settleTimes() throws {
+  func settleTimes(variants: [String] = [""]) throws {
     let manager = FileManager.default
     var paths = [root.path]
     for relative in manager.subpaths(atPath: root.path) ?? [] {
@@ -132,7 +175,20 @@ private struct GuardConsumer {
     for path in paths {
       try manager.setAttributes([.modificationDate: inputTime], ofItemAtPath: path)
     }
-    try manager.setAttributes([.modificationDate: recordTime], ofItemAtPath: recordFile.path)
+    for variant in variants {
+      let record = recordDirectory.appendingPathComponent(variant)
+        .appendingPathComponent("last-success")
+      try manager.setAttributes([.modificationDate: recordTime], ofItemAtPath: record.path)
+    }
+  }
+
+  func removeKeyFile() throws {
+    try FileManager.default.removeItem(at: recordDirectory.appendingPathComponent("config-key"))
+  }
+
+  func markMakefileNewerThanRecords() throws {
+    try FileManager.default.setAttributes(
+      [.modificationDate: churnTime], ofItemAtPath: root.appendingPathComponent("Makefile").path)
   }
 
   func modificationTimes() throws -> [String: Date] {

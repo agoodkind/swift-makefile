@@ -45,9 +45,19 @@ struct BuildFreshCheck: ParsableCommand {
     help: "A built product path that must still exist. Repeatable.")
   var productPaths: [String] = []
 
+  @Option(
+    name: .customLong("variant"),
+    help: "Compare the record of this build variant. Empty uses the shared record.")
+  var variant: String = ""
+
+  func validate() throws {
+    try validateFreshVariant(variant)
+  }
+
   func run() throws {
     let fresh = BuildFreshness.isFresh(
-      context: .current(), configKey: resolvedConfigKey(configKey), productPaths: productPaths)
+      context: .current(), configKey: resolvedConfigKey(configKey), productPaths: productPaths,
+      variant: variant)
     guard fresh else {
       throw ExitCode.failure
     }
@@ -84,8 +94,27 @@ struct BuildFreshRecord: ParsableCommand {
     help: "A built product path to record. Repeatable.")
   var productPaths: [String] = []
 
+  @Option(
+    name: .customLong("variant"),
+    help: "Write the record of this build variant. Empty uses the shared record.")
+  var variant: String = ""
+
+  func validate() throws {
+    try validateFreshVariant(variant)
+  }
+
   func run() {
     BuildFreshness.record(
-      context: .current(), configKey: resolvedConfigKey(configKey), productPaths: productPaths)
+      context: .current(), configKey: resolvedConfigKey(configKey), productPaths: productPaths,
+      variant: variant)
+  }
+}
+
+/// Reject a variant that is not a single folder name, because the record path
+/// appends the variant as one directory under `.make/.build`.
+func validateFreshVariant(_ variant: String) throws {
+  let isSingleFolderName = !variant.contains("/") && variant != "." && variant != ".."
+  guard isSingleFolderName else {
+    throw ValidationError("--variant must be a single folder name, got '\(variant)'")
   }
 }

@@ -16,6 +16,8 @@ Every declared product path must still exist on disk, so a deleted app bundle re
 
 `build` depends on the record file, and make re-runs the recipe only when an input or the config key file is newer than the record. The input list and the key file are defined in [`swift-build.mk`](../../swift-build.mk). Each `make build` rewrites the key file at `.make/.build/config-key` only when the config key differs from the stored key or a declared product is missing.
 
+A consumer that builds several variants, such as Debug and Release, sets `SWIFT_MK_FRESH_VARIANT` before it includes the rule files. Each variant then has its own record and key file under `.make/.build/<variant>`, and a build of one variant does not make the record of another variant out of date.
+
 The input list names source files and every non-pruned directory. A directory is a prerequisite because adding, deleting, or renaming a child bumps that directory's mtime, so a pure deletion still re-runs the recipe even though the deleted file simply vanishes from a file-only list. The pruned directories match the engine's own digest exclusions, so make and the binary agree on the file set and a large build output tree is never walked.
 
 `swift-mk-bin` is an order-only prerequisite, so the always-out-of-date binary target still runs before the recipe but does not force the record stale on every invocation. A real rebuild of the engine binary changes its file mtime, which is a normal input, so a binary upgrade still invalidates.

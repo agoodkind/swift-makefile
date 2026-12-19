@@ -69,6 +69,24 @@ func staleWhenConfigKeyChanges() {
 }
 
 @Test
+func freshForEachVariantAfterBuildsOfTwoVariants() {
+  let context = makeFreshnessTree(files: ["Sources/App/Main.swift": "let a = 1\n"])
+  defer { removeFreshnessTree(context) }
+  let product = makeProduct(context, name: "App")
+  BuildFreshness.record(
+    context: context, configKey: "debug", productPaths: [product], variant: "Debug")
+  BuildFreshness.record(
+    context: context, configKey: "release", productPaths: [product], variant: "Release")
+  #expect(
+    BuildFreshness.isFresh(
+      context: context, configKey: "debug", productPaths: [product], variant: "Debug"))
+  #expect(
+    BuildFreshness.isFresh(
+      context: context, configKey: "release", productPaths: [product], variant: "Release"))
+  #expect(!BuildFreshness.isFresh(context: context, configKey: "debug", productPaths: [product]))
+}
+
+@Test
 func staleWhenProductSetChanges() {
   let context = makeFreshnessTree(files: ["Sources/App/Main.swift": "let a = 1\n"])
   defer { removeFreshnessTree(context) }

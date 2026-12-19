@@ -15,6 +15,15 @@ case "${subcommand}" in
     ;;
   build-fresh)
     shift 2
+    products=()
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--variant" ]; then
+        record_file=".make/.build/$2/last-success"
+      else
+        products+=("$2")
+      fi
+      shift 2
+    done
     if [ "${action}" = "record" ]; then
       mkdir -p "$(dirname "${record_file}")"
       printf '%s\n' "${SWIFT_MK_FRESH_CONFIG_KEY}" > "${record_file}"
@@ -26,12 +35,13 @@ case "${subcommand}" in
     if [ "$(cat "${record_file}")" != "${SWIFT_MK_FRESH_CONFIG_KEY}" ]; then
       exit 1
     fi
-    while [ "$#" -gt 0 ]; do
-      if [ "$1" = "--product" ] && [ ! -e "$2" ]; then
-        exit 1
-      fi
-      shift 2
-    done
+    if [ "${#products[@]}" -gt 0 ]; then
+      for product in "${products[@]}"; do
+        if [ ! -e "${product}" ]; then
+          exit 1
+        fi
+      done
+    fi
     ;;
   *)
     printf 'unexpected engine subcommand: %s\n' "$*" >&2
