@@ -100,11 +100,13 @@ enum BuildFreshMakeGuardTests {
 
 // MARK: - GuardConsumer
 
-private let inputTime = Date(timeIntervalSince1970: 946_684_800)
-private let recordTime = inputTime.addingTimeInterval(3_600)
-private let churnTime = recordTime.addingTimeInterval(3_600)
-
 private struct GuardConsumer {
+  private static let inputEpochSeconds: TimeInterval = 946_684_800
+  private static let secondsPerHour: TimeInterval = 3_600
+  private static let inputTime = Date(timeIntervalSince1970: inputEpochSeconds)
+  private static let recordTime = inputTime.addingTimeInterval(secondsPerHour)
+  private static let churnTime = recordTime.addingTimeInterval(secondsPerHour)
+
   let product: URL
 
   private let root: URL
@@ -173,12 +175,12 @@ private struct GuardConsumer {
       paths.append(root.appendingPathComponent(relative).path)
     }
     for path in paths {
-      try manager.setAttributes([.modificationDate: inputTime], ofItemAtPath: path)
+      try manager.setAttributes([.modificationDate: Self.inputTime], ofItemAtPath: path)
     }
     for variant in variants {
       let record = recordDirectory.appendingPathComponent(variant)
         .appendingPathComponent("last-success")
-      try manager.setAttributes([.modificationDate: recordTime], ofItemAtPath: record.path)
+      try manager.setAttributes([.modificationDate: Self.recordTime], ofItemAtPath: record.path)
     }
   }
 
@@ -188,7 +190,9 @@ private struct GuardConsumer {
 
   func markMakefileNewerThanRecords() throws {
     try FileManager.default.setAttributes(
-      [.modificationDate: churnTime], ofItemAtPath: root.appendingPathComponent("Makefile").path)
+      [.modificationDate: Self.churnTime],
+      ofItemAtPath: root.appendingPathComponent("Makefile").path
+    )
   }
 
   func modificationTimes() throws -> [String: Date] {

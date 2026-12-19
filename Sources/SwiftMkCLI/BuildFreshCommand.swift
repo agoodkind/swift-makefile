@@ -56,8 +56,11 @@ struct BuildFreshCheck: ParsableCommand {
 
   func run() throws {
     let fresh = BuildFreshness.isFresh(
-      context: .current(), configKey: resolvedConfigKey(configKey), productPaths: productPaths,
-      variant: variant)
+      context: .current(),
+      configKey: resolvedConfigKey(configKey),
+      productPaths: productPaths,
+      variant: variant
+    )
     guard fresh else {
       throw ExitCode.failure
     }
@@ -105,8 +108,11 @@ struct BuildFreshRecord: ParsableCommand {
 
   func run() {
     BuildFreshness.record(
-      context: .current(), configKey: resolvedConfigKey(configKey), productPaths: productPaths,
-      variant: variant)
+      context: .current(),
+      configKey: resolvedConfigKey(configKey),
+      productPaths: productPaths,
+      variant: variant
+    )
   }
 }
 
