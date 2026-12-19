@@ -27,22 +27,26 @@ import Foundation
 /// fresh. This makes the check immune to mtime churn while staying fast in the
 /// common untouched case.
 public enum BuildFreshness {
-  /// The record path relative to the repo root.
-  static let recordRelativeComponents = [".make", ".build", "last-success"]
+  /// The record directory relative to the repo root.
+  static let recordDirectoryComponents = [".make", ".build"]
+  static let recordFileName = "last-success"
 
   // MARK: Producer
 
   /// Write the success record after a build completes, capturing the current
   /// mtime and content digests, the caller's config key, and the product paths.
-  /// Creates `.make/.build` as needed. A write failure is reported but not
+  /// A non-empty variant stores the record under `.make/.build/<variant>`.
+  /// Creates the record directory as needed. A write failure is reported but not
   /// raised, since a missing record only forces the next build to run.
-  public static func record(context: PathContext, configKey: String, productPaths: [String]) {
+  public static func record(
+    context: PathContext, configKey: String, productPaths: [String], variant: String = ""
+  ) {
     let record = Record(
       mtimeDigest: GateProof.sourceDigest(context: context),
       contentDigest: contentDigest(context: context),
       configKey: configKey,
       productPaths: productPaths)
-    let url = recordURL(context: context)
+    let url = recordURL(context: context, variant: variant)
     do {
       try FileManager.default.createDirectory(
         at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -61,10 +65,10 @@ public enum BuildFreshness {
   /// set. The source check tries the mtime digest first (no file bodies read) and
   /// falls back to the content digest only when mtimes differ, so an mtime-only
   /// churn with identical bytes is still fresh.
-  public static func isFresh(context: PathContext, configKey: String, productPaths: [String])
-    -> Bool
-  {
-    guard let record = readRecord(context: context) else {
+  public static func isFresh(
+    context: PathContext, configKey: String, productPaths: [String], variant: String = ""
+  ) -> Bool {
+    guard let record = readRecord(context: context, variant: variant) else {
       return false
     }
     guard record.configKey == configKey else {
@@ -175,16 +179,19 @@ public enum BuildFreshness {
     }
   }
 
-  static func recordURL(context: PathContext) -> URL {
+  static func recordURL(context: PathContext, variant: String) -> URL {
     var url = URL(fileURLWithPath: context.cwd, isDirectory: true)
-    for component in recordRelativeComponents {
-      url = url.appendingPathComponent(component)
+    for component in recordDirectoryComponents {
+      url = url.appendingPathComponent(component, isDirectory: true)
     }
-    return url
+    if !variant.isEmpty {
+      url = url.appendingPathComponent(variant, isDirectory: true)
+    }
+    return url.appendingPathComponent(recordFileName)
   }
 
-  static func readRecord(context: PathContext) -> Record? {
-    let url = recordURL(context: context)
+  static func readRecord(context: PathContext, variant: String) -> Record? {
+    let url = recordURL(context: context, variant: variant)
     let text: String
     do {
       text = try String(contentsOf: url, encoding: .utf8)

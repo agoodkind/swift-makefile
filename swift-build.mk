@@ -90,7 +90,18 @@ SWIFT_MK_POST_BUILD_SIGN_CMD = $(if $(SWIFT_MK_HAS_SIGN_WORK),$(if $(strip $(COD
 #
 # The record file is the stamp: make rebuilds it only when an input is newer, and
 # the recipe itself decides between a no-op and the full build chain.
-SWIFT_MK_FRESH_RECORD := $(CURDIR)/.make/.build/last-success
+#
+# A consumer sets SWIFT_MK_FRESH_VARIANT before the include.
+SWIFT_MK_FRESH_VARIANT ?=
+SWIFT_MK_FRESH_VARIANT_NAME := $(strip $(SWIFT_MK_FRESH_VARIANT))
+SWIFT_MK_FRESH_BASE_DIR := $(CURDIR)/.make/.build
+# Each variant stores its record and key file in its own folder.
+ifeq ($(SWIFT_MK_FRESH_VARIANT_NAME),)
+SWIFT_MK_FRESH_DIR := $(SWIFT_MK_FRESH_BASE_DIR)
+else
+SWIFT_MK_FRESH_DIR := $(SWIFT_MK_FRESH_BASE_DIR)/$(SWIFT_MK_FRESH_VARIANT_NAME)
+endif
+SWIFT_MK_FRESH_RECORD := $(SWIFT_MK_FRESH_DIR)/last-success
 # Opaque fingerprint of the build inputs that are not source files, so a change to
 # the build command, generate command, configuration, or any signing knob is itself
 # a rebuild trigger even when no tracked source changed. The post-build signing
@@ -106,7 +117,10 @@ export SWIFT_MK_FRESH_CONFIG_KEY
 # plain SwiftPM consumer relies on the source digest alone; swift-app.mk sets the
 # built .app so an app consumer also rebuilds when the bundle is gone.
 SWIFT_MK_FRESH_PRODUCTS ?=
-SWIFT_MK_FRESH_ARGS = $(foreach p,$(SWIFT_MK_FRESH_PRODUCTS),--product '$(p)')
+SWIFT_MK_FRESH_QUOTED_PRODUCTS = $(foreach product_path,$(SWIFT_MK_FRESH_PRODUCTS),'$(product_path)')
+SWIFT_MK_FRESH_PRODUCT_ARGS = $(foreach product_path,$(SWIFT_MK_FRESH_PRODUCTS),--product '$(product_path)')
+SWIFT_MK_FRESH_VARIANT_ARGS = $(if $(SWIFT_MK_FRESH_VARIANT_NAME),--variant '$(SWIFT_MK_FRESH_VARIANT_NAME)',)
+SWIFT_MK_FRESH_ARGS = $(SWIFT_MK_FRESH_VARIANT_ARGS) $(SWIFT_MK_FRESH_PRODUCT_ARGS)
 # Escape hatch: FORCE with a truthy value, or SWIFT_MK_BUILD_FRESH with a falsy
 # value, makes this non-empty, so the guard skips the freshness check and always
 # runs the build chain. FORCE=0 is filtered out so it does not force a build.
@@ -127,6 +141,13 @@ SWIFT_MK_FRESH_FORCE := $(strip $(filter-out 0 false no off,$(FORCE)) $(filter 0
 SWIFT_MK_FRESH_INPUTS = $(shell find $(CURDIR) -type d \( -name .git -o -name .build -o -name .make -o -name .derived-data -o -name DerivedData -o -name Derived -o -name Products -o -name SourcePackages -o -name node_modules -o -name .swiftpm -o -name build -o -name .tuist -o -name Pods \) -prune -o \( -type d -o -type f \( -name '*.swift' -o -name '*.h' -o -name '*.m' -o -name '*.c' -o -name '*.metal' -o -name '*.mk' \) \) -print 2>/dev/null) $(wildcard Package.swift Package.resolved Project.swift Workspace.swift *.xcconfig Tuist/*) $(SWIFT_MK_BIN) $(MAKEFILE_LIST)
 
 build: $(SWIFT_MK_FRESH_RECORD)
+
+# The key file stores the config key of the last run.
+SWIFT_MK_FRESH_KEY_FILE := $(SWIFT_MK_FRESH_DIR)/config-key
+.PHONY: swift-mk-fresh-key
+# A rewrite of the key file makes the record out of date.
+$(SWIFT_MK_FRESH_KEY_FILE): swift-mk-fresh-key
+	@bash "$(SWIFT_MK_HELPER_DIR)/swift-mk-fresh-key.sh" "$@" $(SWIFT_MK_FRESH_QUOTED_PRODUCTS)
 
 # Split so a CI job can run each stage as its own step with its own named check.
 verify: verify-build verify-test verify-quality
@@ -196,7 +217,7 @@ verify-quality: swift-mk-bin
 # ensureGenerated sets is process-local and cannot reach across this recipe -> build
 # process boundary, so without this prefix generate runs twice per off-CI build. On CI
 # the inline gates are skipped, ensureGenerated never runs, and the flag is inert.
-$(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) | swift-mk-bin
+$(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) $(SWIFT_MK_FRESH_KEY_FILE) | swift-mk-bin
 	@if [ -z "$(SWIFT_MK_FRESH_FORCE)" ] && "$(SWIFT_MK_BIN)" build-fresh check $(SWIFT_MK_FRESH_ARGS); then \
 		echo "swift-build.mk: build up to date, skipping (FORCE=1 to rebuild)"; \
 		mkdir -p "$(@D)" && touch "$@"; \
