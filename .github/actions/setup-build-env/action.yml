@@ -260,6 +260,15 @@ runs:
         # built against.
         key: swift-mk-ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.hash }}
 
+    - name: Start remote CAS proxy before the swift-mk build
+      shell: bash
+      env:
+        CACHE_PROFILE: ${{ inputs.cache-profile }}
+        LOCAL_POOL_CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
+        CAPACITY_TOKEN: ${{ inputs.capacity-token }}
+        IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
+      run: bash "${GITHUB_ACTION_PATH}/start-cas-proxy.sh"
+
     - name: Build swift-mk and compute cache plan
       id: cache-plan
       shell: bash
@@ -276,6 +285,7 @@ runs:
       run: bash "${GITHUB_ACTION_PATH}/resolve-swift-mk.sh"
 
     - name: Start remote CAS proxy
+      if: env.SWIFT_MK_CAS_REMOTE_SERVICE_PATH == ''
       shell: bash
       env:
         CACHE_PROFILE: ${{ inputs.cache-profile }}
