@@ -14,7 +14,7 @@ Every declared product path must still exist on disk, so a deleted app bundle re
 
 ## How the make guard works
 
-`build` depends on the record file, so make re-runs the recipe only when an input is newer than the record. The input list is defined in [`swift-build.mk`](../../swift-build.mk).
+`build` depends on the record file, and make re-runs the recipe only when an input or the config key file is newer than the record. The input list and the key file are defined in [`swift-build.mk`](../../swift-build.mk). Each `make build` rewrites the key file at `.make/.build/config-key` only when the config key differs from the stored key or a declared product is missing.
 
 The input list names source files and every non-pruned directory. A directory is a prerequisite because adding, deleting, or renaming a child bumps that directory's mtime, so a pure deletion still re-runs the recipe even though the deleted file simply vanishes from a file-only list. The pruned directories match the engine's own digest exclusions, so make and the binary agree on the file set and a large build output tree is never walked.
 
@@ -27,8 +27,6 @@ When the recipe runs, it consults `swift-mk build-fresh check`. On a fresh verdi
 `make build FORCE=1` always runs the full build. `make build SWIFT_MK_BUILD_FRESH=0` disables the no-op for that run. `make clean` removes the record, so the next build always runs.
 
 ## Known limits
-
-A config value passed only on the make command line, such as `make build CODE_SIGN_IDENTITY=...` with no file edited, is not detected on its own. The record is compared only when a tracked file or directory changes, and a command-line variable changes nothing on disk. The same value set in a tracked xcconfig or Makefile, or a following `make clean`, rebuilds. Continuous integration is unaffected, since a fresh checkout has no record.
 
 A tracked source path that contains a space is not supported by the freshness input list, because make separates prerequisites on spaces. A repo with such a path sets `SWIFT_MK_BUILD_FRESH=0`.
 

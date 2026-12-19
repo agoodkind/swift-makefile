@@ -128,6 +128,18 @@ SWIFT_MK_FRESH_INPUTS = $(shell find $(CURDIR) -type d \( -name .git -o -name .b
 
 build: $(SWIFT_MK_FRESH_RECORD)
 
+# Make compares only file times, and the config key and product presence are not
+# input files. The key file stores the config key of the last run. Its recipe
+# rewrites the file when the key differs or a declared product is missing, and a
+# rewrite makes the record out of date. An unchanged key leaves the file as it is.
+SWIFT_MK_FRESH_KEY_FILE := $(CURDIR)/.make/.build/config-key
+.PHONY: swift-mk-fresh-key
+$(SWIFT_MK_FRESH_KEY_FILE): swift-mk-fresh-key
+	@mkdir -p "$(@D)"; \
+		if ! printf '%s\n' "$$SWIFT_MK_FRESH_CONFIG_KEY" | cmp -s - "$@"$(foreach p,$(SWIFT_MK_FRESH_PRODUCTS), || [ ! -e '$(p)' ]); then \
+			printf '%s\n' "$$SWIFT_MK_FRESH_CONFIG_KEY" > "$@"; \
+		fi
+
 # Split so a CI job can run each stage as its own step with its own named check.
 verify: verify-build verify-test verify-quality
 
@@ -196,7 +208,7 @@ verify-quality: swift-mk-bin
 # ensureGenerated sets is process-local and cannot reach across this recipe -> build
 # process boundary, so without this prefix generate runs twice per off-CI build. On CI
 # the inline gates are skipped, ensureGenerated never runs, and the flag is inert.
-$(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) | swift-mk-bin
+$(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) $(SWIFT_MK_FRESH_KEY_FILE) | swift-mk-bin
 	@if [ -z "$(SWIFT_MK_FRESH_FORCE)" ] && "$(SWIFT_MK_BIN)" build-fresh check $(SWIFT_MK_FRESH_ARGS); then \
 		echo "swift-build.mk: build up to date, skipping (FORCE=1 to rebuild)"; \
 		mkdir -p "$(@D)" && touch "$@"; \
