@@ -160,7 +160,10 @@ extension Toolchain {
     let settings = [
       (cacheSettingKey, "YES"),
       ("COMPILATION_CACHE_ENABLE_PLUGIN", "YES"),
-      ("COMPILATION_CACHE_REMOTE_SERVICE_PATH", servicePath),
+      (
+        "COMPILATION_CACHE_REMOTE_SERVICE_PATH",
+        CompilerActivity.scopedSocket(servicePath, environment: [:])
+      ),
     ]
     var args: [String] = []
     for (key, value) in settings

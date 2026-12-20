@@ -237,6 +237,9 @@ public enum Shell {
     environment: [String: String] = [:]
   ) -> Int32 {
     Output.debug("Shell.runForwardingOutput \(executable) \(arguments.joined(separator: " "))")
+    let activity = CompilerActivity(
+      executable: executable, arguments: arguments, environment: environment)
+    defer { activity?.finish() }
     var launchError: Error?
     let started = startWithRetry(
       {
@@ -260,11 +263,11 @@ public enum Shell {
     }
     let outDrain = ForwardingDrain(
       handle: outPipe.fileHandleForReading,
-      onChunk: { chunk in Output.forwardStandardOutput(chunk) },
+      onChunk: { chunk in Output.forwardStandardOutput(activity?.output(chunk) ?? chunk) },
       onCloseError: drainCloseErrorLog)
     let errDrain = ForwardingDrain(
       handle: errPipe.fileHandleForReading,
-      onChunk: { chunk in Output.forwardStandardError(chunk) },
+      onChunk: { chunk in Output.forwardStandardError(activity?.errors(chunk) ?? chunk) },
       onCloseError: drainCloseErrorLog)
     return waitForDirectProcess(process, drains: [outDrain, errDrain])
   }

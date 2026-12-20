@@ -106,6 +106,8 @@ on:
         required: false
       APPLE_NOTARY_ISSUER_ID:
         required: false
+      CAS_AUTH_TOKEN:
+        required: false
       LOCAL_POOL_CAPACITY_TOKEN:
         required: false
 
@@ -294,7 +296,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
   verify-hosted:
     name: Verify (github-hosted retry)
@@ -349,7 +351,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
   verify:
     name: Verify
@@ -482,7 +484,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
   extra-targets-hosted:
     name: Extra Targets (github-hosted retry)
@@ -534,7 +536,7 @@ jobs:
           apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
   extra-targets:
     name: Extra Targets
