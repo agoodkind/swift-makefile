@@ -84,7 +84,7 @@ func parsesRawFindingsBeforeApplyingExcludes() throws {
   let parsedAll = Swiftcheck.parseFindings(rawPath: rawPath, context: context)
   let parsedFindings = Swiftcheck.structuredFindings(
     rawPath: rawPath,
-    exclude: "Sources/SwiftMkCore/Toolchain.swift",
+    filter: Swiftcheck.ExcludeFilter.parse("Sources/SwiftMkCore/Toolchain.swift"),
     context: context
   )
 

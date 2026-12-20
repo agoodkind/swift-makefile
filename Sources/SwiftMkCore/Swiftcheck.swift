@@ -268,14 +268,6 @@ public enum Swiftcheck {
     dropGitIgnored(filter.filterFindings(parseFindings(rawPath: rawPath, context: context)))
   }
 
-  static func structuredFindings(
-    rawPath: String,
-    exclude: String,
-    context: PathContext
-  ) -> [Finding] {
-    structuredFindings(rawPath: rawPath, filter: ExcludeFilter.parse(exclude), context: context)
-  }
-
   static func parseFindings(rawPath: String, context: PathContext) -> [Finding] {
     Text.readLines(rawPath).compactMap { parseFindingLine($0, context: context) }
   }
