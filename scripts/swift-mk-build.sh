@@ -121,6 +121,99 @@ swift_mk_pool_cache_args() {
     printf "%s\n" "none"
 }
 
+# Prints the C++ arguments for the remote compilation cache. Prints nothing
+# when clang lacks the cache or the dependency scan option.
+swift_mk_cxx_compile_cache_args() {
+    local package_path
+    local cas_path
+    local plugin_path
+    local service_path
+    local diagnostics
+    local resolved_package_path
+
+    package_path="$1"
+    cas_path="$2"
+    plugin_path="$3"
+    service_path="$4"
+    diagnostics="$5"
+    if [[ "$(clang -cc1 -help 2>&1)" != *-fcache-compile-job* ]]; then
+        return
+    fi
+    if [[ "$(clang --help-hidden 2>&1)" != *-fdepscan=* ]]; then
+        return
+    fi
+    printf '%s\n' \
+        -Xcxx -fdepscan=inline \
+        -Xcxx -fdepscan-prefix-map-sdk=/^sdk \
+        -Xcxx -fdepscan-prefix-map-toolchain=/^toolchain \
+        -Xcxx "-fdepscan-prefix-map=${package_path}=/^src"
+    resolved_package_path=$(cd -P "${package_path}" && pwd -P)
+    if [[ "${resolved_package_path}" != "${package_path}" ]]; then
+        printf '%s\n' -Xcxx "-fdepscan-prefix-map=${resolved_package_path}=/^src"
+    fi
+    printf '%s\n' \
+        -Xcxx -Xclang -Xcxx -fcache-compile-job \
+        -Xcxx -Xclang -Xcxx -fcas-path -Xcxx -Xclang -Xcxx "${cas_path}" \
+        -Xcxx -Xclang -Xcxx -fcas-plugin-path -Xcxx -Xclang -Xcxx "${plugin_path}" \
+        -Xcxx -Xclang -Xcxx -fcas-plugin-option \
+        -Xcxx -Xclang -Xcxx "remote-service-path=${service_path}"
+    if [[ "${diagnostics}" == yes ]]; then
+        printf '%s\n' -Xcxx -Rcompile-job-cache
+    fi
+}
+
+# Prints the SwiftPM arguments that connect the swift-mk build to the remote
+# compilation cache. The arguments match the arguments that swift-mk adds to its
+# own builds. Prints nothing without a proxy socket or the CAS plugin.
+swift_mk_compile_cache_args() {
+    local scratch_path
+    local package_path
+    local service_path
+    local developer_dir
+    local plugin_path
+    local cas_path
+    local diagnostics
+
+    scratch_path="$1"
+    package_path="$2"
+    service_path="${SWIFT_MK_CAS_REMOTE_SERVICE_PATH:-}"
+    if [[ -z "${service_path}" || ! -S "${service_path}" ]]; then
+        return
+    fi
+    if [[ "$(uname -s)" != Darwin ]]; then
+        return
+    fi
+    developer_dir="${DEVELOPER_DIR:-}"
+    if [[ -z "${developer_dir}" ]]; then
+        developer_dir=$(xcode-select -p)
+    fi
+    plugin_path="${developer_dir}/usr/lib/libToolchainCASPlugin.dylib"
+    if [[ ! -f "${plugin_path}" ]]; then
+        printf "swift-mk: the build does not use the remote cache because the CAS plugin is absent at %s\n" \
+            "${plugin_path}" >&2
+        return
+    fi
+    cas_path="${SWIFT_MK_SWIFTPM_CACHE_PATH:-${scratch_path}/compilation-cache}"
+    diagnostics=no
+    case "${SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS:-}" in
+        1 | true | yes | on) diagnostics=yes ;;
+    esac
+    printf '%s\n' \
+        --build-system native \
+        -Xswiftc -explicit-module-build \
+        -Xswiftc -cache-compile-job \
+        -Xswiftc -cas-path -Xswiftc "${cas_path}" \
+        -Xswiftc -cas-plugin-path -Xswiftc "${plugin_path}" \
+        -Xswiftc -cas-plugin-option -Xswiftc "remote-service-path=${service_path}" \
+        -Xswiftc -scanner-prefix-map-sdk -Xswiftc /^sdk \
+        -Xswiftc -scanner-prefix-map-toolchain -Xswiftc /^toolchain
+    if [[ "${diagnostics}" == yes ]]; then
+        printf '%s\n' -Xswiftc -Rcache-compile-job
+    fi
+    swift_mk_cxx_compile_cache_args \
+        "${package_path}" "${cas_path}" "${plugin_path}" "${service_path}" "${diagnostics}"
+}
+
 swift_mk_build_from_repo() {
     local output_path
     local package_path
@@ -136,6 +229,7 @@ swift_mk_build_from_repo() {
     local content_key
     local -a resolve_flags
     local -a pool_cache_args
+    local -a compile_cache_args
 
     output_path=$(swift_mk_output_path)
     package_path=$(swift_mk_package_path)
@@ -165,9 +259,13 @@ swift_mk_build_from_repo() {
     while IFS= read -r arg; do
         [[ -n "${arg}" ]] && resolve_flags+=("${arg}")
     done < <(swift_mk_resolve_flags)
-    swift build --package-path "${package_path}" --scratch-path "${scratch_path}" "${pool_cache_args[@]}" "${resolve_flags[@]}" -c "${config}" --product swift-mk
+    compile_cache_args=()
+    while IFS= read -r arg; do
+        compile_cache_args+=("${arg}")
+    done < <(swift_mk_compile_cache_args "${scratch_path}" "${package_path}")
+    swift build --package-path "${package_path}" --scratch-path "${scratch_path}" "${pool_cache_args[@]}" "${resolve_flags[@]}" "${compile_cache_args[@]}" -c "${config}" --product swift-mk
     set +e
-    bin_dir_output=$(swift build --package-path "${package_path}" --scratch-path "${scratch_path}" "${pool_cache_args[@]}" "${resolve_flags[@]}" -c "${config}" --show-bin-path 2>&1)
+    bin_dir_output=$(swift build --package-path "${package_path}" --scratch-path "${scratch_path}" "${pool_cache_args[@]}" "${resolve_flags[@]}" "${compile_cache_args[@]}" -c "${config}" --show-bin-path 2>&1)
     bin_dir_status=$?
     set -e
     bin_dir=$(printf "%s\n" "${bin_dir_output}" | tr -d '\r' | awk 'NF { line = $0 } END { print line }')
