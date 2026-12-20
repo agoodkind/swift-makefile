@@ -50,7 +50,7 @@ func submitArgumentsForKeyFile() {
     arguments == [
       "notarytool", "submit", "/tmp/App.dmg",
       "--key", "/tmp/key.p8", "--key-id", "K", "--issuer", "I",
-      "--wait", "--output-format", "json",
+      "--output-format", "json",
     ])
 }
 
@@ -63,7 +63,20 @@ func submitArgumentsForProfile() {
     arguments == [
       "notarytool", "submit", "/tmp/lmd.zip",
       "--keychain-profile", "notary",
-      "--wait", "--output-format", "json",
+      "--output-format", "json",
+    ])
+}
+
+@Test
+func waitArgumentsForProfile() {
+  let arguments = Notarize.waitArguments(
+    submissionId: "submission-1",
+    credentials: .keychainProfile(name: "notary"))  // gitleaks:allow
+  #expect(
+    arguments == [
+      "notarytool", "wait", "submission-1",
+      "--keychain-profile", "notary",
+      "--output-format", "json",
     ])
 }
 
@@ -160,6 +173,107 @@ enum NotarizeEnvironmentTests {
     withTrioEnvironment(keyBase64: "%%%") {
       #expect(Notarize.resolveCredentialsFromEnvironment() == nil)
     }
+  }
+}
+
+// MARK: - NotarizeSubmitTests
+
+enum NotarizeSubmitTests {
+  /// A fake `xcrun` that answers `notarytool wait` from a fixed list and
+  /// records every subcommand and every retry delay.
+  private final class FakeNotarytool: @unchecked Sendable {
+    private let lock = NSLock()
+    private var remainingWaitOutputs: [String]
+    private var recordedSubcommands: [String] = []
+    private var recordedPauses: [TimeInterval] = []
+
+    init(waitOutputs: [String]) {
+      remainingWaitOutputs = waitOutputs
+    }
+
+    var subcommands: [String] {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedSubcommands
+    }
+
+    var pauses: [TimeInterval] {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedPauses
+    }
+
+    var dependencies: Notarize.Dependencies {
+      Notarize.Dependencies(
+        runTool: { arguments in self.run(arguments) },
+        pause: { seconds in self.recordPause(seconds) })
+    }
+
+    private func run(_ arguments: [String]) -> Shell.Result {
+      lock.lock()
+      defer { lock.unlock() }
+      let subcommand = arguments[1]
+      recordedSubcommands.append(subcommand)
+      switch subcommand {
+      case "submit":
+        return Shell.Result(status: 0, stdout: #"{"id":"submission-1"}"#, stderr: "")
+      case "wait":
+        let output = remainingWaitOutputs.isEmpty ? "" : remainingWaitOutputs.removeFirst()
+        let waitStatus: Int32 = output.isEmpty ? 1 : 0
+        return Shell.Result(status: waitStatus, stdout: output, stderr: "")
+      default:
+        return Shell.Result(status: 0, stdout: "", stderr: "")
+      }
+    }
+
+    private func recordPause(_ seconds: TimeInterval) {
+      lock.lock()
+      recordedPauses.append(seconds)
+      lock.unlock()
+    }
+  }
+
+  private static func submitArtifact(using tool: FakeNotarytool) -> Bool {
+    Notarize.submit(
+      artifact: "/tmp/App.dmg",
+      credentials: .keychainProfile(name: "notary"),  // gitleaks:allow
+      dependencies: tool.dependencies)
+  }
+
+  @Test
+  static func waitWithoutAStatusRunsAgainForTheSameSubmission() {
+    let tool = FakeNotarytool(waitOutputs: [
+      "", #"{"id":"submission-1","status":"Accepted"}"#,
+    ])
+
+    let accepted = submitArtifact(using: tool)
+
+    #expect(accepted)
+    #expect(tool.subcommands == ["submit", "wait", "wait"])
+    #expect(tool.pauses == [Notarize.waitRetryDelaySeconds])
+  }
+
+  @Test
+  static func rejectedVerdictFailsWithoutAnotherWait() {
+    let tool = FakeNotarytool(waitOutputs: [#"{"id":"submission-1","status":"Invalid"}"#])
+
+    let accepted = submitArtifact(using: tool)
+
+    #expect(!accepted)
+    #expect(tool.subcommands == ["submit", "wait", "log"])
+    #expect(tool.pauses.isEmpty)
+  }
+
+  @Test
+  static func waitStopsAtTheAttemptLimit() {
+    let tool = FakeNotarytool(waitOutputs: [])
+
+    let accepted = submitArtifact(using: tool)
+
+    #expect(!accepted)
+    let waitCount = tool.subcommands.filter { $0 == "wait" }.count
+    #expect(waitCount == Notarize.waitAttemptLimit)
+    #expect(tool.pauses.count == Notarize.waitAttemptLimit - 1)
   }
 }
 

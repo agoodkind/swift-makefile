@@ -25,13 +25,28 @@ public enum Notarize {
     case keyFile(path: String, keyId: String, issuerId: String)
   }
 
-  /// The decoded fields of `notarytool submit --output-format json`.
+  /// The decoded fields of `notarytool submit` and `notarytool wait` JSON output.
   struct SubmitResult: Decodable {
     let id: String?
     let status: String?
   }
 
+  /// The `xcrun` runner and the retry delay that `submit` uses. Tests replace both.
+  struct Dependencies: Sendable {
+    var runTool: @Sendable (_ arguments: [String]) -> Shell.Result
+    var pause: @Sendable (_ seconds: TimeInterval) -> Void
+
+    static let live = Dependencies(
+      runTool: { arguments in Shell.runForwardingAndCapturing("xcrun", arguments) },
+      pause: { seconds in
+        let tick = DispatchSemaphore(value: 0)
+        _ = tick.wait(timeout: .now() + seconds)
+      })
+  }
+
   static let acceptedStatus = "Accepted"
+  static let waitAttemptLimit = 5
+  static let waitRetryDelaySeconds: TimeInterval = 5
 
   /// Resolve credentials from an environment snapshot, pure for tests. The
   /// base64 key is written by the caller, so this layer only sees a path.
@@ -50,20 +65,35 @@ public enum Notarize {
     return nil
   }
 
-  /// The notarytool submit arguments for one artifact, pure for tests.
+  /// The notarytool authentication arguments, pure for tests.
+  static func credentialArguments(
+    _ credentials: Credentials  // gitleaks:allow
+  ) -> [String] {
+    switch credentials {
+    case let .keyFile(path, keyId, issuerId):
+      return ["--key", path, "--key-id", keyId, "--issuer", issuerId]
+    case .keychainProfile(let name):
+      return ["--keychain-profile", name]
+    }
+  }
+
+  /// The notarytool submit arguments for one artifact, pure for tests. The
+  /// command uploads the artifact and returns the submission ID without waiting.
   static func submitArguments(
     artifact: String,
     credentials: Credentials  // gitleaks:allow
   ) -> [String] {
-    var arguments = ["notarytool", "submit", artifact]
-    switch credentials {
-    case let .keyFile(path, keyId, issuerId):
-      arguments += ["--key", path, "--key-id", keyId, "--issuer", issuerId]
-    case .keychainProfile(let name):
-      arguments += ["--keychain-profile", name]
-    }
-    arguments += ["--wait", "--output-format", "json"]
-    return arguments
+    ["notarytool", "submit", artifact] + credentialArguments(credentials)
+      + ["--output-format", "json"]
+  }
+
+  /// The notarytool wait arguments for one submission, pure for tests.
+  static func waitArguments(
+    submissionId: String,
+    credentials: Credentials  // gitleaks:allow
+  ) -> [String] {
+    ["notarytool", "wait", submissionId] + credentialArguments(credentials)
+      + ["--output-format", "json"]
   }
 
   /// Decode the base64 App Store Connect key, tolerating whitespace the way
@@ -117,40 +147,73 @@ public enum Notarize {
     return resolved
   }
 
-  /// Submit one artifact and wait for the verdict; on anything but Accepted,
-  /// print the submission output and the notary log so the cause is inline.
+  /// Decode notarytool JSON output. Output that is not JSON decodes to nil.
+  static func decodeToolOutput(_ stdout: String) -> SubmitResult? {
+    do {
+      return try JSONDecoder().decode(SubmitResult.self, from: Data(stdout.utf8))
+    } catch {
+      Output.error("notarize: notarytool output was not JSON: \(error)")
+      return nil
+    }
+  }
+
+  /// Wait for the verdict of one submission. A wait that ends without a status
+  /// did not get an answer from the notary service, and the next attempt asks
+  /// again for the same submission. Returns the reported status, or an empty
+  /// string when every attempt ended without one.
+  static func waitForVerdict(
+    submissionId: String,
+    credentials: Credentials,  // gitleaks:allow
+    dependencies: Dependencies
+  ) -> String {
+    let arguments = waitArguments(
+      submissionId: submissionId,
+      credentials: credentials)  // gitleaks:allow
+    for attempt in 1...waitAttemptLimit {
+      let result = dependencies.runTool(arguments)
+      if let status = decodeToolOutput(result.stdout)?.status, !status.isEmpty {
+        return status
+      }
+      Output.error(
+        "notarize: wait for \(submissionId) ended without a status "
+          + "(attempt \(attempt) of \(waitAttemptLimit), exit status \(result.status))")
+      if attempt < waitAttemptLimit {
+        dependencies.pause(waitRetryDelaySeconds)
+      }
+    }
+    return ""
+  }
+
+  /// Upload one artifact, then wait for the verdict. On anything but Accepted,
+  /// print the notary log, which states the cause.
   static func submit(
     artifact: String,
-    credentials: Credentials  // gitleaks:allow
+    credentials: Credentials,  // gitleaks:allow
+    dependencies: Dependencies = .live
   ) -> Bool {
     Output.log("notarize: submitting \(artifact)")
-    let result = Shell.runForwardingAndCapturing(
-      "xcrun",
+    let upload = dependencies.runTool(
       submitArguments(artifact: artifact, credentials: credentials))  // gitleaks:allow
-    let decoded: SubmitResult?
-    do {
-      decoded = try JSONDecoder().decode(SubmitResult.self, from: Data(result.stdout.utf8))
-    } catch {
-      Output.error("notarize: submit output was not JSON: \(error)")
-      decoded = nil
+    guard
+      upload.status == 0,
+      let submissionId = decodeToolOutput(upload.stdout)?.id,
+      !submissionId.isEmpty
+    else {
+      Output.error("notarize: \(artifact) upload failed (exit status \(upload.status))")
+      return false
     }
-    let status = decoded?.status ?? ""
-    if result.status == 0, status == acceptedStatus {
+    let status = waitForVerdict(
+      submissionId: submissionId,
+      credentials: credentials,  // gitleaks:allow
+      dependencies: dependencies)
+    if status == acceptedStatus {
       Output.log("notarize: \(artifact) Accepted")
       return true
     }
     Output.error(
       "notarize: \(artifact) was not accepted (status: \(status.isEmpty ? "unknown" : status))")
-    if let submissionId = decoded?.id, !submissionId.isEmpty {
-      var logArguments = ["notarytool", "log", submissionId]
-      switch credentials {
-      case let .keyFile(path, keyId, issuerId):
-        logArguments += ["--key", path, "--key-id", keyId, "--issuer", issuerId]
-      case .keychainProfile(let name):
-        logArguments += ["--keychain-profile", name]
-      }
-      Shell.runForwardingAndCapturing("xcrun", logArguments)
-    }
+    _ = dependencies.runTool(
+      ["notarytool", "log", submissionId] + credentialArguments(credentials))  // gitleaks:allow
     return false
   }
 
