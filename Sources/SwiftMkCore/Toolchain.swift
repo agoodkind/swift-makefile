@@ -162,11 +162,13 @@ public enum Toolchain {
     if let rejection = rejectionForSigningOverride(request) {
       return rejection
     }
+    let environment = request.extraArguments.contains(provisioningFlag) ? signingEnvironment() : [:]
     switch request.generator {
     case .tuist:
-      return Shell.runForwardingOutput("tuist", tuistTestArguments(request))
+      return Shell.runForwardingOutput(
+        "tuist", tuistTestArguments(request), environment: environment)
     case .xcodegen:
-      return runXcodebuildForwarding(request, actions: ["test"], environment: [:])
+      return runXcodebuildForwarding(request, actions: ["test"], environment: environment)
     }
   }
 
@@ -259,7 +261,7 @@ public enum Toolchain {
   // MARK: Argument assembly (exposed for tests)
 
   /// `tuist test` includes `--derived-data-path` only for a caller-supplied path.
-  /// `tuist test` passes the `KEY=value` settings after `--` to xcodebuild.
+  /// Tuist passes Xcode flags and build settings after a single separator.
   static func tuistTestArguments(_ request: Request) -> [String] {
     var args = [
       "test", request.scheme, "--configuration", request.configuration,
@@ -268,8 +270,9 @@ public enum Toolchain {
     if let derivedDataPath = request.derivedDataPath {
       args.append(contentsOf: ["--derived-data-path", derivedDataPath])
     }
-    if !request.extraSettings.isEmpty {
+    if !request.extraArguments.isEmpty || !request.extraSettings.isEmpty {
       args.append("--")
+      args.append(contentsOf: request.extraArguments)
       args.append(contentsOf: settingArguments(request.extraSettings))
     }
     return args

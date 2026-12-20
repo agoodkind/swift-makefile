@@ -10,6 +10,7 @@
 help::
 	@printf '%s\n' 'Canonical entry points:'
 	@printf '  %-40s %s\n' 'build' 'run build-check, then execute SWIFT_BUILD_CMD'
+	@printf '  %-40s %s\n' 'SWIFT_XCODE_ALLOW_PROVISIONING_UPDATES=1' 'allow Xcode to update signing profiles during builds and tests'
 	@printf '  %-40s %s\n' 'verify' 'run the verify build and test (default the normal build and test), then the source quality gates'
 	@printf '  %-40s %s\n' 'SWIFT_VERIFY_BUILD_CMD=...' 'override the verify build command; default SWIFT_BUILD_CMD'
 	@printf '  %-40s %s\n' 'SWIFT_VERIFY_TEST_CMD=...' 'override the verify test command; default SWIFT_TEST_CMD'
@@ -510,13 +511,15 @@ SWIFT_XCODE_COVERAGE_CONFIGURATION ?= Debug
 SWIFT_XCODE_WORKSPACE ?=
 SWIFT_XCODE_PROJECT ?=
 SWIFT_XCODE_BUILD_SETTINGS ?=
+SWIFT_XCODE_ALLOW_PROVISIONING_UPDATES ?= 0
+SWIFT_XCODE_PROVISIONING_ARG := $(if $(filter 1,$(SWIFT_XCODE_ALLOW_PROVISIONING_UPDATES)),--allow-provisioning-updates)
 SWIFT_XCODE_PREBUILD_CMD ?=
 ifneq ($(strip $(SWIFT_XCODE_SCHEME)),)
 SWIFT_XCODE_CONTAINER_ARG := $(if $(filter xcodegen,$(SWIFT_XCODE_GENERATOR)),--project $(SWIFT_XCODE_PROJECT),--workspace $(SWIFT_XCODE_WORKSPACE))
 # Tuist generation requires resolved external SwiftPM packages.
 # The xcodegen install operation does not perform any work.
 SWIFT_GENERATE_CMD ?= "$(SWIFT_MK_BIN)" toolchain install --generator $(SWIFT_XCODE_GENERATOR) && "$(SWIFT_MK_BIN)" toolchain generate --generator $(SWIFT_XCODE_GENERATOR)
-SWIFT_BUILD_CMD ?= "$(SWIFT_MK_BIN)" toolchain build --generator $(SWIFT_XCODE_GENERATOR) $(SWIFT_XCODE_CONTAINER_ARG) --scheme $(SWIFT_XCODE_SCHEME) --configuration $(SWIFT_XCODE_CONFIGURATION) --derived-data-path $(SWIFT_MK_DERIVED_DATA) $(SWIFT_XCODE_BUILD_SETTINGS) $(SWIFT_MK_XCODEBUILD_ARGS)
+SWIFT_BUILD_CMD ?= "$(SWIFT_MK_BIN)" toolchain build --generator $(SWIFT_XCODE_GENERATOR) $(SWIFT_XCODE_CONTAINER_ARG) --scheme $(SWIFT_XCODE_SCHEME) --configuration $(SWIFT_XCODE_CONFIGURATION) --derived-data-path $(SWIFT_MK_DERIVED_DATA) $(SWIFT_XCODE_PROVISIONING_ARG) $(SWIFT_XCODE_BUILD_SETTINGS) $(SWIFT_MK_XCODEBUILD_ARGS)
 # Hybrid consumers can run SwiftPM tests independently of the Xcode generator.
 # SwiftPM tests avoid Tuist's static-framework integration when that integration
 # omits internal C-target module maps.
@@ -524,7 +527,7 @@ SWIFT_TEST_MODE ?= xcode
 ifeq ($(strip $(SWIFT_TEST_MODE)),spm)
 SWIFT_TEST_CMD ?= "$(SWIFT_MK_BIN)" toolchain swiftpm test
 else
-SWIFT_TEST_CMD ?= "$(SWIFT_MK_BIN)" toolchain test --generator $(SWIFT_XCODE_GENERATOR) $(SWIFT_XCODE_CONTAINER_ARG) --scheme $(SWIFT_XCODE_SCHEME) --configuration Debug --derived-data-path $(SWIFT_MK_DERIVED_DATA) $(SWIFT_MK_XCODEBUILD_ARGS)
+SWIFT_TEST_CMD ?= "$(SWIFT_MK_BIN)" toolchain test --generator $(SWIFT_XCODE_GENERATOR) $(SWIFT_XCODE_CONTAINER_ARG) --scheme $(SWIFT_XCODE_SCHEME) --configuration Debug --derived-data-path $(SWIFT_MK_DERIVED_DATA) $(SWIFT_XCODE_PROVISIONING_ARG) $(SWIFT_MK_XCODEBUILD_ARGS)
 endif
 endif
 
