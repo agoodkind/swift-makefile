@@ -78,6 +78,9 @@ struct ToolchainRequestOptions: ParsableArguments {
   @Option(name: .customLong("derived-data-path"), help: "xcodebuild -derivedDataPath value.")
   var derivedDataPath: String?
 
+  @Flag(name: .long, help: "Allow Xcode to create or update signing profiles with Apple.")
+  var allowProvisioningUpdates = false
+
   @Argument(help: "Extra KEY=value build settings.")
   var settings: [String] = []
 
@@ -95,7 +98,8 @@ struct ToolchainRequestOptions: ParsableArguments {
       project: project,
       destination: destination,
       derivedDataPath: derivedDataPath,
-      extraSettings: extra
+      extraSettings: extra,
+      extraArguments: try Toolchain.provisioningArguments(enabled: allowProvisioningUpdates)
     )
     if let key = Toolchain.forbiddenSigningSetting(in: request) {
       throw ValidationError(

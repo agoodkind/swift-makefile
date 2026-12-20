@@ -202,6 +202,42 @@ func toolchainTuistTestForwardsExtraSettingsAfterPassthroughSeparator() {
 }
 
 @Test
+func toolchainTuistTestPassesProvisioningFlagWithoutBuildSettings() throws {
+  let flags = try Toolchain.provisioningArguments(enabled: true, environment: [:])
+  let request = Toolchain.Request(
+    generator: .tuist, scheme: "App", extraArguments: flags)
+  let args = Toolchain.tuistTestArguments(request)
+  #expect(args.suffix(2) == ["--", "-allowProvisioningUpdates"])
+}
+
+@Test
+func toolchainBuildUsesProvisioningKeyOnlyWhenEnabled() throws {
+  let environment = [
+    "SWIFT_MK_XCODE_KEY_PATH": "/keys/Apple Development.p8",
+    "SWIFT_MK_XCODE_KEY_ID": "test-key",
+    "SWIFT_MK_XCODE_ISSUER_ID": "test-issuer",
+  ]
+  #expect(try Toolchain.provisioningArguments(enabled: false, environment: environment).isEmpty)
+  let flags = try Toolchain.provisioningArguments(enabled: true, environment: environment)
+  let request = Toolchain.Request(
+    generator: .tuist, scheme: "App", workspace: "App.xcworkspace", extraArguments: flags)
+  let arguments = Toolchain.xcodebuildArguments(request, actions: ["build"])
+  let expected = [
+    "-allowProvisioningUpdates", "-authenticationKeyPath", "/keys/Apple Development.p8",
+    "-authenticationKeyID", "test-key", "-authenticationKeyIssuerID", "test-issuer", "build",
+  ]
+  #expect(arguments.suffix(expected.count) == expected)
+}
+
+@Test
+func toolchainRejectsIncompleteProvisioningKey() {
+  #expect(throws: Toolchain.IncompleteProvisioningKey.self) {
+    try Toolchain.provisioningArguments(
+      enabled: true, environment: ["SWIFT_MK_XCODE_KEY_ID": "key"])
+  }
+}
+
+@Test
 func toolchainTuistTestOmitsPassthroughSeparatorWithoutSettings() {
   // No extra settings means no trailing `--`, so the existing zero-setting test
   // path is unchanged.
