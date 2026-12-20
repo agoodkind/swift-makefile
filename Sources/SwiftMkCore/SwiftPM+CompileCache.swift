@@ -79,7 +79,7 @@ extension SwiftPM {
         "-Xswiftc", "-scanner-prefix-map-toolchain", "-Xswiftc", "/^toolchain",
       ])
     #endif
-    if diagnosticsEnabled {
+    if diagnosticsEnabled || remoteCAS != nil {
       flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
     }
     if Env.get("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", in: environment) == "YES" {
@@ -88,7 +88,7 @@ extension SwiftPM {
           casPath: path,
           packagePath: packagePath,
           environment: environment,
-          diagnosticsEnabled: diagnosticsEnabled,
+          diagnosticsEnabled: diagnosticsEnabled || remoteCAS != nil,
           remoteCAS: remoteCAS))
     }
     return flags
@@ -175,7 +175,8 @@ extension SwiftPM {
     else {
       return nil
     }
-    return RemoteCASConfig(pluginPath: pluginPath, servicePath: servicePath)
+    let socket = CompilerActivity.scopedSocket(servicePath, environment: environment)
+    return RemoteCASConfig(pluginPath: pluginPath, servicePath: socket)
   }
 
   static func resolvedCASPluginPath(

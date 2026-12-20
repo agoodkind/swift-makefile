@@ -130,6 +130,8 @@ on:
         required: false
       APPLE_NOTARY_ISSUER_ID:
         required: false
+      CAS_AUTH_TOKEN:
+        required: false
       LOCAL_POOL_CAPACITY_TOKEN:
         required: false
       POST_PUBLISH_SECRET_1:
@@ -332,6 +334,8 @@ jobs:
           github-token: ${{ github.token }}
           install-lint-tools: "false"
           gate: release-build
+          local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
           cache-profile: ${{ inputs.cache-profile }}
           cache-version: ${{ inputs.cache-version }}
           extra-cache-paths: ${{ inputs.extra-cache-paths }}

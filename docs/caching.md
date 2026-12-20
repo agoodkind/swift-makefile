@@ -20,7 +20,15 @@ The required flag is explicit-module-build. `swift build` only caches when it ru
 
 The engine enables the flags only on a toolchain that supports them: it detects the capability from the frontend help, and falls back to a Swift 6.3 version floor when that help text is absent, so a toolchain that lacks the flag never receives it.
 
-`SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS=1` adds `-Xswiftc -Rcache-compile-job`, which prints a replay or miss remark per output file. Use it to confirm replay.
+## Compiler reuse reports
+
+When SwiftPM uses the remote cache, swift-mk counts the jobs that Swift and Clang report as hits or misses. It prints a summary at the end of the command. A job that SwiftPM skips entirely does not contribute to the rate. Setting `SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS=1` also prints individual remarks.
+
+On a local Mac, swift-mk requests a separate proxy socket for the GitHub repository it identifies from the Git origin. GitHub Actions supplies the repository and runner to the job's proxy. The reusable workflows accept `CAS_AUTH_TOKEN` for cache requests. When that secret is absent, they use the existing capacity credential.
+
+The proxy compares compiler hit keys with action lookups during the invocation. Only the local proxy receives those keys for matching. It reports aggregate counts to the broker. Overlapping builds on the same socket can produce hits with an unknown source. Older proxies still handle compilation but cannot submit reuse reports.
+
+Xcode builds use the repository socket for cache requests. The compiler job summary covers SwiftPM commands that swift-mk runs with cache diagnostics.
 
 ### Cross-runner replay works, cross-local-path replay does not
 
