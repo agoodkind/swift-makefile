@@ -79,73 +79,46 @@ SWIFT_MK_POST_BUILD_SIGN_KEYCHAIN_CMD = $(SWIFT_MK_POST_BUILD_SIGN_BASE_CMD) $(S
 SWIFT_MK_POST_BUILD_SIGN_NO_KEYCHAIN_CMD = $(SWIFT_MK_POST_BUILD_SIGN_BASE_CMD) $(SWIFT_MK_SIGN_PRODUCTS)
 SWIFT_MK_POST_BUILD_SIGN_CMD = $(if $(SWIFT_MK_HAS_SIGN_WORK),$(if $(strip $(CODE_SIGN_IDENTITY))$(strip $(SWIFT_MK_SIGN_IDENTITY)),$(if $(strip $(SWIFT_MK_SIGN_KEYCHAIN_VALUE)),$(SWIFT_MK_POST_BUILD_SIGN_KEYCHAIN_CMD),$(SWIFT_MK_POST_BUILD_SIGN_NO_KEYCHAIN_CMD)),),)
 
-# `swift-mk build` is the chokepoint: it runs the lint gates in-process and then
-# the configured SWIFT_BUILD_CMD, so there is no separate recipe step that compiles
-# without gating. The gates run inside it, not as a make prerequisite.
-#
-# Freshness gate. `make build` no-ops when the tracked inputs and the built product
-# are unchanged since the last successful build. The engine (swift-mk build-fresh)
-# owns the freshness decision; this target is the make-level guard that ships that
-# behavior to every consumer with no consumer edit.
-#
-# The record file is the stamp: make rebuilds it only when an input is newer, and
-# the recipe itself decides between a no-op and the full build chain.
-#
-# A consumer sets SWIFT_MK_FRESH_VARIANT before the include.
+# Use relative targets for the record and configuration key.
 SWIFT_MK_FRESH_VARIANT ?=
 SWIFT_MK_FRESH_VARIANT_NAME := $(strip $(SWIFT_MK_FRESH_VARIANT))
-SWIFT_MK_FRESH_BASE_DIR := $(CURDIR)/.make/.build
-# Each variant stores its record and key file in its own folder.
-ifeq ($(SWIFT_MK_FRESH_VARIANT_NAME),)
-SWIFT_MK_FRESH_DIR := $(SWIFT_MK_FRESH_BASE_DIR)
-else
-SWIFT_MK_FRESH_DIR := $(SWIFT_MK_FRESH_BASE_DIR)/$(SWIFT_MK_FRESH_VARIANT_NAME)
+SWIFT_MK_FRESH_DIR := .make/.build
+ifneq ($(SWIFT_MK_FRESH_VARIANT_NAME),)
+SWIFT_MK_FRESH_DIR := $(SWIFT_MK_FRESH_DIR)/$(SWIFT_MK_FRESH_VARIANT_NAME)
 endif
 SWIFT_MK_FRESH_RECORD := $(SWIFT_MK_FRESH_DIR)/last-success
-# Opaque fingerprint of the build inputs that are not source files, so a change to
-# the build command, generate command, configuration, or any signing knob is itself
-# a rebuild trigger even when no tracked source changed. The post-build signing
-# variables are folded in too, so changing only what gets signed rebuilds and
-# re-signs rather than skipping as fresh.
+SWIFT_MK_FRESH_KEY_FILE := $(SWIFT_MK_FRESH_DIR)/config-key
+
+# Export the key verbatim. Build commands and signing identities may contain quotes.
 SWIFT_MK_FRESH_CONFIG_KEY := $(SWIFT_BUILD_CMD)|$(SWIFT_GENERATE_CMD)|$(SWIFT_XCODE_CONFIGURATION)|$(DEVELOPMENT_TEAM)|$(CODE_SIGN_IDENTITY)|$(CODE_SIGN_STYLE)|$(CODE_SIGN_KEYCHAIN)|$(SWIFT_MK_SIGN_PRODUCTS)|$(SWIFT_MK_SIGN_BUNDLES_DIR)|$(SWIFT_MK_SIGN_IDENTIFIER)|$(SWIFT_MK_SIGN_IDENTIFIER_PREFIX)|$(SWIFT_MK_SIGN_IDENTITY)
-# Export the key so the recipe passes it through the environment rather than a
-# shell-quoted argument. make hands an exported variable to the recipe verbatim, so
-# a folded value containing an apostrophe (a signing identity like O'Brien, a path)
-# cannot break the build command's shell parse. build-fresh reads it from here.
 export SWIFT_MK_FRESH_CONFIG_KEY
-# Product paths the freshness check confirms still exist. Empty by default so a
-# plain SwiftPM consumer relies on the source digest alone; swift-app.mk sets the
-# built .app so an app consumer also rebuilds when the bundle is gone.
+
 SWIFT_MK_FRESH_PRODUCTS ?=
-SWIFT_MK_FRESH_QUOTED_PRODUCTS = $(foreach product_path,$(SWIFT_MK_FRESH_PRODUCTS),'$(product_path)')
-SWIFT_MK_FRESH_PRODUCT_ARGS = $(foreach product_path,$(SWIFT_MK_FRESH_PRODUCTS),--product '$(product_path)')
-SWIFT_MK_FRESH_VARIANT_ARGS = $(if $(SWIFT_MK_FRESH_VARIANT_NAME),--variant '$(SWIFT_MK_FRESH_VARIANT_NAME)',)
-SWIFT_MK_FRESH_ARGS = $(SWIFT_MK_FRESH_VARIANT_ARGS) $(SWIFT_MK_FRESH_PRODUCT_ARGS)
-# Escape hatch: FORCE with a truthy value, or SWIFT_MK_BUILD_FRESH with a falsy
-# value, makes this non-empty, so the guard skips the freshness check and always
-# runs the build chain. FORCE=0 is filtered out so it does not force a build.
-SWIFT_MK_FRESH_FORCE := $(strip $(filter-out 0 false no off,$(FORCE)) $(filter 0 false no off,$(SWIFT_MK_BUILD_FRESH)))
-# The make-level input list that decides whether the stamp is out of date. It lists
-# source FILES and every non-pruned DIRECTORY. A directory is a prerequisite because
-# adding, deleting, or renaming a child bumps that directory's mtime, so a pure
-# deletion (which a file-only list cannot see, the deleted file simply vanishes from
-# the list) still re-runs the recipe. Config files, the engine binary, and the
-# makefiles round out the set. POSIX find keeps this bootstrap-safe (no rg). The
-# pruned directories match the engine's digestExcludedDirectories, so make and the
-# binary agree on the file set and a large build output tree is never walked.
-#
-# This is a recursive (`=`) variable, not simply-expanded (`:=`), so the find does
-# not run while parsing the makefile. Paired with .SECONDEXPANSION on the record
-# rule below, the walk runs only when make is evaluating whether the record needs to
-# rebuild, so make clean, make lint, and make test never pay for it.
-SWIFT_MK_FRESH_INPUTS = $(shell find $(CURDIR) -type d \( -name .git -o -name .build -o -name .make -o -name .derived-data -o -name DerivedData -o -name Derived -o -name Products -o -name SourcePackages -o -name node_modules -o -name .swiftpm -o -name build -o -name .tuist -o -name Pods \) -prune -o \( -type d -o -type f \( -name '*.swift' -o -name '*.h' -o -name '*.m' -o -name '*.c' -o -name '*.metal' -o -name '*.mk' \) \) -print 2>/dev/null) $(wildcard Package.swift Package.resolved Project.swift Workspace.swift *.xcconfig Tuist/*) $(SWIFT_MK_BIN) $(MAKEFILE_LIST)
+SWIFT_MK_FRESH_QUOTED_PRODUCTS = $(foreach product,$(SWIFT_MK_FRESH_PRODUCTS),'$(product)')
+SWIFT_MK_FRESH_ARGS = \
+	$(if $(SWIFT_MK_FRESH_VARIANT_NAME),--variant '$(SWIFT_MK_FRESH_VARIANT_NAME)') \
+	$(foreach product,$(SWIFT_MK_FRESH_QUOTED_PRODUCTS),--product $(product))
+SWIFT_MK_FRESH_FORCE := $(strip \
+	$(filter-out 0 false no off,$(FORCE)) \
+	$(filter 0 false no off,$(SWIFT_MK_BUILD_FRESH)))
+
+# Both build and verify-build record the same successful build.
+SWIFT_MK_TOUCH_RECORD = mkdir -p "$(SWIFT_MK_FRESH_DIR)" && touch "$(SWIFT_MK_FRESH_RECORD)"
+SWIFT_MK_RECORD_BUILD = \
+	"$(SWIFT_MK_BIN)" build-fresh record $(SWIFT_MK_FRESH_ARGS) && $(SWIFT_MK_TOUCH_RECORD)
+
+# Standalone signing and verification targets can include this file without swift.mk.
+# GNU Make 3.81 expands prerequisites even for targets it does not run.
+ifdef SWIFT_MK_HELPER_DIR
+SWIFT_MK_FRESH_INPUTS = $(or \
+	$(shell bash "$(SWIFT_MK_HELPER_DIR)/swift-mk-fresh-inputs.sh" "$(SWIFT_MK_BIN)"),\
+	$(error swift-makefile could not list the build inputs))
+endif
 
 build: $(SWIFT_MK_FRESH_RECORD)
 
-# The key file stores the config key of the last run.
-SWIFT_MK_FRESH_KEY_FILE := $(SWIFT_MK_FRESH_DIR)/config-key
+# Recheck the configuration and declared products on every build.
 .PHONY: swift-mk-fresh-key
-# A rewrite of the key file makes the record out of date.
 $(SWIFT_MK_FRESH_KEY_FILE): swift-mk-fresh-key
 	@bash "$(SWIFT_MK_HELPER_DIR)/swift-mk-fresh-key.sh" "$@" $(SWIFT_MK_FRESH_QUOTED_PRODUCTS)
 
@@ -174,9 +147,7 @@ verify-build: swift-mk-bin
 				&& $(SWIFT_MK_VERIFY_PRODUCTS_CMD); \
 		}; then exit 1; fi; \
 		if [ -z "$${SWIFT_VERIFY_BUILD_CMD:-}" ] || [ "$${SWIFT_VERIFY_BUILD_CMD}" = "$${SWIFT_BUILD_CMD:-}" ]; then \
-			"$(SWIFT_MK_BIN)" build-fresh record $(SWIFT_MK_FRESH_ARGS) \
-				&& mkdir -p "$(dir $(SWIFT_MK_FRESH_RECORD))" \
-				&& touch "$(SWIFT_MK_FRESH_RECORD)"; \
+			$(SWIFT_MK_RECORD_BUILD); \
 		fi
 
 # SWIFT_MK_GENERATED=1 because generation ran in verify-build, whether chained
@@ -200,27 +171,13 @@ verify-quality: swift-mk-bin
 			"$(SWIFT_MK_BIN)" lint; \
 		"$(SWIFT_MK_BIN)" audit
 
-# Defer SWIFT_MK_FRESH_INPUTS to the second prerequisite-expansion pass, which make
-# runs only when it considers this target as part of a requested goal. The find then
-# runs for make build and make run, not for every make invocation. Secondary
-# expansion is a no-op for the sibling rules below, since their prerequisites hold no
-# literal `$` after the first pass.
+# The order-only prerequisite checks the engine without invalidating the record.
+# When Make generates sources, SWIFT_MK_GENERATED prevents a second generation.
 .SECONDEXPANSION:
-# swift-mk-bin is an ORDER-ONLY prerequisite (after the `|`). It still ensures the
-# engine binary is current before the recipe runs, but as a phony target it is always
-# considered out of date; a normal prerequisite on it would force this record to
-# rebuild on every invocation and defeat the whole gate. The order-only form runs it
-# without letting its perpetual out-of-dateness propagate to the stamp.
-#
-# When SWIFT_GENERATE_CMD ran here, the build command carries SWIFT_MK_GENERATED=1 so
-# the in-process gate chain's ensureGenerated skips a second generate. The dedup flag
-# ensureGenerated sets is process-local and cannot reach across this recipe -> build
-# process boundary, so without this prefix generate runs twice per off-CI build. On CI
-# the inline gates are skipped, ensureGenerated never runs, and the flag is inert.
-$(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) $(SWIFT_MK_FRESH_KEY_FILE) | swift-mk-bin
+$(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) $(MAKEFILE_LIST) $(SWIFT_MK_FRESH_KEY_FILE) | swift-mk-bin
 	@if [ -z "$(SWIFT_MK_FRESH_FORCE)" ] && "$(SWIFT_MK_BIN)" build-fresh check $(SWIFT_MK_FRESH_ARGS); then \
 		echo "swift-build.mk: build up to date, skipping (FORCE=1 to rebuild)"; \
-		mkdir -p "$(@D)" && touch "$@"; \
+		$(SWIFT_MK_TOUCH_RECORD); \
 	else \
 		$(SWIFT_MK_SIGNING_PRELUDE) \
 			$(if $(SWIFT_MK_SIGNING_REQUIRED),$(SWIFT_MK_SIGNING_PREFLIGHT) && ,) \
@@ -229,8 +186,7 @@ $(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) $(SWIFT_MK_FRESH_KEY_FILE) |
 			$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 ,)"$(SWIFT_MK_BIN)" build \
 			$(SWIFT_MK_POST_BUILD_SIGN_CMD) \
 			&& $(SWIFT_MK_VERIFY_ARTIFACTS_CMD) \
-			&& "$(SWIFT_MK_BIN)" build-fresh record $(SWIFT_MK_FRESH_ARGS) \
-			&& mkdir -p "$(@D)" && touch "$@"; \
+			&& $(SWIFT_MK_RECORD_BUILD); \
 	fi
 # The fresh branch touches the stamp so a content-identical mtime churn (a checkout
 # or a no-op formatter pass that flips file mtimes but not bytes) resets the stamp

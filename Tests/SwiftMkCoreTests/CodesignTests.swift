@@ -230,7 +230,7 @@ private func renderSwiftBuildMakefileCommands(codeSignKeychain: String) throws -
   }
 
   let makefileURL = temporaryDirectory.appendingPathComponent("Makefile")
-  let repositoryRoot = codesignTestsRepositoryRoot().path
+  let repositoryRoot = codesignTestsRepositoryRoot().path.replacingOccurrences(of: " ", with: "\\ ")
   let makefile = """
     include \(repositoryRoot)/swift-build.mk
 

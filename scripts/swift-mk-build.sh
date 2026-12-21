@@ -455,7 +455,7 @@ swift_mk_stage_release_engine() {
     checksums_url="${download_base}/${SWIFT_MK_CHECKSUMS_ASSET}"
     dmg_path="${work_dir}/${SWIFT_MK_ENGINE_ASSET}"
     checksums_path="${work_dir}/${SWIFT_MK_CHECKSUMS_ASSET}"
-    mount_dir="${work_dir}/mount"
+    mount_dir="$4"
     stage_dir="${work_dir}/stage"
     attach_log="${work_dir}/attach.log"
     detach_log="${work_dir}/detach.log"
@@ -484,8 +484,8 @@ swift_mk_stage_release_engine() {
         return 1
     fi
 
-    if ! mkdir -p "${mount_dir}" "${stage_dir}"; then
-        printf "swift-mk: could not create %s and %s\n" "${mount_dir}" "${stage_dir}" >&2
+    if ! mkdir -p "${stage_dir}"; then
+        printf "swift-mk: could not create %s\n" "${stage_dir}" >&2
         return 1
     fi
     if ! hdiutil attach "${dmg_path}" -readonly -nobrowse -noautoopen \
@@ -551,7 +551,7 @@ swift_mk_cleanup_release_work_dir() {
 swift_mk_install_release_tag() {
     local repo="$1"
     local tag="$2"
-    local output_path output_dir tag_path work_dir bundle_path bundle_name
+    local output_path output_dir tag_path work_dir mount_dir temp_root bundle_path bundle_name
 
     output_path=$(swift_mk_output_path)
     output_dir=$(dirname "${output_path}")
@@ -564,11 +564,20 @@ swift_mk_install_release_tag() {
         return
     fi
 
-    work_dir=$(mktemp -d "${output_dir}/.swift-mk-engine-download.XXXXXXXX")
-    if ! (swift_mk_stage_release_engine "${work_dir}" "${repo}" "${tag}"); then
-        swift_mk_cleanup_release_work_dir "${work_dir}"
+    # macOS can deny mounts on external volumes even when it allows writes.
+    # Keep staging beside the executable and mount the image in the user's system temp directory.
+    temp_root=$(getconf DARWIN_USER_TEMP_DIR) || return 1
+    work_dir=$(mktemp -d "${output_dir}/.swift-mk-engine-download.XXXXXXXX") || return 1
+    if ! mount_dir=$(mktemp -d "${temp_root%/}/swift-mk-mount.XXXXXXXX"); then
+        rmdir "${work_dir}"
         return 1
     fi
+    if ! (swift_mk_stage_release_engine "${work_dir}" "${repo}" "${tag}" "${mount_dir}"); then
+        swift_mk_cleanup_release_work_dir "${work_dir}"
+        rmdir "${mount_dir}"
+        return 1
+    fi
+    rmdir "${mount_dir}"
 
     shopt -s nullglob
     for bundle_path in "${work_dir}/stage"/*.bundle; do

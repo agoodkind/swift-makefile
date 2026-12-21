@@ -261,7 +261,13 @@ public enum Lint {
   static func peripheryPackageScanArguments() -> [String] {
     var args = Env.words(
       Env.get("PERIPHERY_ARGS", "scan --config .make/periphery.yml --strict"))
-    var compileFlags = SwiftPM.compileCacheArguments()
+    // Periphery joins these arguments into a Bash command before it runs SwiftPM.
+    var compileFlags = SwiftPM.compileCacheArguments().map { argument in
+      if argument.contains(where: \.isWhitespace) || argument.contains("'") {
+        return Build.shellQuoted(argument)
+      }
+      return argument
+    }
     guard !compileFlags.isEmpty else {
       return args
     }
