@@ -94,7 +94,7 @@ SWIFT_MK_POST_BUILD_SIGN_CMD = $(if $(SWIFT_MK_HAS_SIGN_WORK),$(if $(strip $(COD
 # A consumer sets SWIFT_MK_FRESH_VARIANT before the include.
 SWIFT_MK_FRESH_VARIANT ?=
 SWIFT_MK_FRESH_VARIANT_NAME := $(strip $(SWIFT_MK_FRESH_VARIANT))
-SWIFT_MK_FRESH_BASE_DIR := $(CURDIR)/.make/.build
+SWIFT_MK_FRESH_BASE_DIR := .make/.build
 # Each variant stores its record and key file in its own folder.
 ifeq ($(SWIFT_MK_FRESH_VARIANT_NAME),)
 SWIFT_MK_FRESH_DIR := $(SWIFT_MK_FRESH_BASE_DIR)
@@ -138,7 +138,8 @@ SWIFT_MK_FRESH_FORCE := $(strip $(filter-out 0 false no off,$(FORCE)) $(filter 0
 # not run while parsing the makefile. Paired with .SECONDEXPANSION on the record
 # rule below, the walk runs only when make is evaluating whether the record needs to
 # rebuild, so make clean, make lint, and make test never pay for it.
-SWIFT_MK_FRESH_INPUTS = $(shell find $(CURDIR) -type d \( -name .git -o -name .build -o -name .make -o -name .derived-data -o -name DerivedData -o -name Derived -o -name Products -o -name SourcePackages -o -name node_modules -o -name .swiftpm -o -name build -o -name .tuist -o -name Pods \) -prune -o \( -type d -o -type f \( -name '*.swift' -o -name '*.h' -o -name '*.m' -o -name '*.c' -o -name '*.metal' -o -name '*.mk' \) \) -print 2>/dev/null) $(wildcard Package.swift Package.resolved Project.swift Workspace.swift *.xcconfig Tuist/*) $(SWIFT_MK_BIN) $(MAKEFILE_LIST)
+swift_mk_fresh_space := $(subst ,, )
+SWIFT_MK_FRESH_INPUTS = $(shell find "$(CURDIR)" -type d \( -name .git -o -name .build -o -name .make -o -name .derived-data -o -name DerivedData -o -name Derived -o -name Products -o -name SourcePackages -o -name node_modules -o -name .swiftpm -o -name build -o -name .tuist -o -name Pods \) -prune -o \( -type d -o -type f \( -name '*.swift' -o -name '*.h' -o -name '*.m' -o -name '*.c' -o -name '*.metal' -o -name '*.mk' \) \) -print 2>/dev/null | sed 's/ /\\ /g') $(wildcard Package.swift Package.resolved Project.swift Workspace.swift *.xcconfig Tuist/*) $(subst $(swift_mk_fresh_space),\ ,$(SWIFT_MK_BIN)) $(MAKEFILE_LIST)
 
 build: $(SWIFT_MK_FRESH_RECORD)
 

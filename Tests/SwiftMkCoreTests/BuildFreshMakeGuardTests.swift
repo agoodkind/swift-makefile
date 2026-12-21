@@ -58,6 +58,17 @@ enum BuildFreshMakeGuardTests {
   }
 
   @Test
+  static func editInSourceDirectoryWithSpacesInvalidatesFreshness() throws {
+    try withGuardConsumer { consumer in
+      try consumer.buildAndSettle([])
+      try consumer.editSource()
+      let result = consumer.runMake([])
+      try #require(result.status == 0, "make build failed: \(result.combined)")
+      #expect(try consumer.engineLog().contains("engine:build-fresh check"))
+    }
+  }
+
+  @Test
   static func missingKeyFileRunsTheCheckWithoutABuild() throws {
     try withGuardConsumer { consumer in
       try consumer.buildAndSettle(["CONFIG=Debug", "TAG=one"])
@@ -110,17 +121,21 @@ private struct GuardConsumer {
   let product: URL
 
   private let root: URL
+  private let source: URL
   private let engineLogFile: URL
   private let recordDirectory: URL
 
   init(directory: URL) throws {
-    root = directory.appendingPathComponent("consumer", isDirectory: true)
+    root = directory.appendingPathComponent("consumer project", isDirectory: true)
     engineLogFile = directory.appendingPathComponent("engine.log")
     recordDirectory = root.appendingPathComponent(".make/.build", isDirectory: true)
     product = root.appendingPathComponent(".build/product")
 
     let manager = FileManager.default
-    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    source = root.appendingPathComponent("Source Files/Model Value.swift")
+    try manager.createDirectory(
+      at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try "let value = 0".write(to: source, atomically: true, encoding: .utf8)
     let repository = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -142,6 +157,12 @@ private struct GuardConsumer {
     try manager.copyItem(
       at: repository.appendingPathComponent("scripts/swift-mk-fresh-key.sh"),
       to: scripts.appendingPathComponent("swift-mk-fresh-key.sh"))
+  }
+
+  func editSource() throws {
+    try "let value = 1".write(to: source, atomically: false, encoding: .utf8)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Self.churnTime], ofItemAtPath: source.path)
   }
 
   func runMake(_ variables: [String]) -> Shell.Result {

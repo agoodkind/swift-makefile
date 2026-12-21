@@ -37,7 +37,9 @@ extension Lint {
     {
       return .incompleteIndex
     }
-    if joined.contains("the coverage build failed status=") {
+    if joined.contains("the coverage build failed status=")
+      || joined.contains("Error: Shell command 'swift build ")
+    {
       return .buildFailed
     }
     return .unknown
@@ -48,7 +50,7 @@ extension Lint {
   static func deadcodeVerdict(_ failure: DeadcodeFailure, status: Int32) -> String {
     switch failure {
     case .buildFailed:
-      return "lint-deadcode: verdict: the coverage build failed. Fix the build above. "
+      return "lint-deadcode: verdict: the build failed. Fix the build above. "
         + "Not a dead-code finding and not a flake."
     case .compileError:
       return "lint-deadcode: verdict: build failed (compile error). Fix the errors "
@@ -81,8 +83,8 @@ extension Lint {
       Output.log(deadcodeVerdict(.compileError, status: status))
       return true
     }
-    if status >= deadcodeHardFailStatus {
-      let failure = classifyDeadcodeFailure(rawLines: rawLines)
+    let failure = classifyDeadcodeFailure(rawLines: rawLines)
+    if status >= deadcodeHardFailStatus || failure == .buildFailed {
       Output.log("lint-deadcode: FAILED")
       if failure == .unknown {
         Output.log("  Exit status: \(status)\n")

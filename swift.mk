@@ -78,10 +78,17 @@ SWIFT_MK_CODELOAD_BASE ?= https://codeload.github.com
 # Missing trace scripts do not stop parsing.
 # The development-directory guard prevents an empty SWIFT_MK_DEV_DIR from
 # selecting /scripts/swift-mk-trace.sh.
+# Make splits lists on spaces. Escape only when a path enters a list.
+swift_mk_space := $(subst ,, )
+swift_mk_path = $(subst $(swift_mk_space),\ ,$(1))
 SWIFT_MK_TRACE_SCRIPT := $(firstword \
-	$(if $(strip $(SWIFT_MK_DEV_DIR)),$(wildcard $(SWIFT_MK_DEV_DIR)/scripts/swift-mk-trace.sh)) \
 	$(wildcard $(dir $(lastword $(MAKEFILE_LIST)))scripts/swift-mk-trace.sh) \
 	$(wildcard .make/scripts/swift-mk-trace.sh))
+ifneq ($(strip $(SWIFT_MK_DEV_DIR)),)
+ifneq ($(wildcard $(call swift_mk_path,$(SWIFT_MK_DEV_DIR)/scripts/swift-mk-trace.sh)),)
+SWIFT_MK_TRACE_SCRIPT := $(SWIFT_MK_DEV_DIR)/scripts/swift-mk-trace.sh
+endif
+endif
 ifneq ($(strip $(SWIFT_MK_TRACE_SCRIPT)),)
 ifeq ($(strip $(TRACEPARENT)),)
 # The parse-time shell command does not interpolate caller-supplied
@@ -114,7 +121,7 @@ SWIFT_MK_RECURSIVE_MAKE_ARGS := -f $(SWIFT_MK_ENTRY_MAKEFILE)
 endif
 
 SWIFT_MK_SELF := $(lastword $(MAKEFILE_LIST))
-SWIFT_MK_SELF_DIR := $(patsubst %/,%,$(dir $(abspath $(SWIFT_MK_SELF))))
+SWIFT_MK_SELF_DIR := $(abspath $(dir $(SWIFT_MK_SELF)))
 
 # SwiftPM derives a path dependency's identity from its directory basename.
 # A Tools manifest using `package: "swift-makefile"` requires that identity.
@@ -122,8 +129,11 @@ SWIFT_MK_SELF_DIR := $(patsubst %/,%,$(dir $(abspath $(SWIFT_MK_SELF))))
 # The normalization symlink supplies the required basename.
 # The basename guard avoids linking an already-normalized symlink to itself.
 ifneq ($(strip $(SWIFT_MK_DEV_DIR)),)
-ifneq ($(notdir $(patsubst %/,%,$(SWIFT_MK_DEV_DIR))),swift-makefile)
-override SWIFT_MK_DEV_DIR := $(shell mkdir -p "$(CURDIR)/.make/dev" && ln -sfn "$(abspath $(SWIFT_MK_DEV_DIR))" "$(CURDIR)/.make/dev/swift-makefile" && printf '%s' "$(CURDIR)/.make/dev/swift-makefile")
+ifneq ($(shell basename "$(SWIFT_MK_DEV_DIR)"),swift-makefile)
+override SWIFT_MK_DEV_DIR := $(shell dev_dir=$$(cd "$(SWIFT_MK_DEV_DIR)" && pwd -P) && mkdir -p "$(CURDIR)/.make/dev" && ln -sfn "$$dev_dir" "$(CURDIR)/.make/dev/swift-makefile" && printf '%s' "$(CURDIR)/.make/dev/swift-makefile")
+ifeq ($(SWIFT_MK_DEV_DIR),)
+$(error swift-makefile could not resolve SWIFT_MK_DEV_DIR)
+endif
 endif
 endif
 
@@ -140,21 +150,21 @@ endif
 # Recursive `make -C <subdir>` uses the repository's common directory with
 # CURDIR set to the subdirectory. A self-reference created under the
 # subdirectory could replace the SWIFT_MK_DEV_DIR symlink when the names match.
-SWIFT_MK_REPO_NAME := $(notdir $(patsubst %/,%,$(dir $(abspath $(shell git -C "$(CURDIR)" rev-parse --git-common-dir 2>/dev/null)))))
+SWIFT_MK_REPO_NAME := $(shell common=$$(git -C "$(CURDIR)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && basename "$$(dirname "$$common")")
 SWIFT_MK_GIT_TOPLEVEL := $(shell git -C "$(CURDIR)" rev-parse --show-toplevel 2>/dev/null)
 ifneq ($(strip $(SWIFT_MK_REPO_NAME)),)
-ifeq ($(abspath $(CURDIR)),$(abspath $(SWIFT_MK_GIT_TOPLEVEL)))
+ifeq ($(CURDIR),$(SWIFT_MK_GIT_TOPLEVEL))
 SWIFT_MK_SELF_LINK := $(shell mkdir -p "$(CURDIR)/.make/dev" && ln -sfn "$(CURDIR)" "$(CURDIR)/.make/dev/$(SWIFT_MK_REPO_NAME)" && printf '%s' "$(CURDIR)/.make/dev/$(SWIFT_MK_REPO_NAME)")
 endif
 endif
 
 SWIFT_MK_LOCAL_SCRIPT_DIR := $(if $(strip $(SWIFT_MK_DEV_DIR)),$(SWIFT_MK_DEV_DIR)/scripts,$(SWIFT_MK_SELF_DIR)/scripts)
 SWIFT_MK_FETCHED_SCRIPT_DIR := $(CURDIR)/.make/scripts
-SWIFT_MK_HELPER_DIR := $(if $(wildcard $(SWIFT_MK_LOCAL_SCRIPT_DIR)/swift-mk-build.sh),$(SWIFT_MK_LOCAL_SCRIPT_DIR),$(SWIFT_MK_FETCHED_SCRIPT_DIR))
+SWIFT_MK_HELPER_DIR := $(if $(wildcard $(call swift_mk_path,$(SWIFT_MK_LOCAL_SCRIPT_DIR)/swift-mk-build.sh)),$(SWIFT_MK_LOCAL_SCRIPT_DIR),$(SWIFT_MK_FETCHED_SCRIPT_DIR))
 SWIFT_MK_FETCH_SCRIPT := $(SWIFT_MK_HELPER_DIR)/swift-mk-fetch-one.sh
 SWIFT_MK_BIN ?= $(CURDIR)/.make/swift-mk
 SWIFT_MK_LOCAL_NOTICES := $(if $(strip $(SWIFT_MK_DEV_DIR)),$(SWIFT_MK_DEV_DIR)/notices.txt,$(SWIFT_MK_SELF_DIR)/notices.txt)
-SWIFT_MK_NOTICES_FILE := $(if $(wildcard $(SWIFT_MK_LOCAL_NOTICES)),$(SWIFT_MK_LOCAL_NOTICES),$(CURDIR)/.make/notices.txt)
+SWIFT_MK_NOTICES_FILE := $(if $(wildcard $(call swift_mk_path,$(SWIFT_MK_LOCAL_NOTICES))),$(SWIFT_MK_LOCAL_NOTICES),$(CURDIR)/.make/notices.txt)
 
 # The snapshot recipe extracts every engine file from one tarball at SWIFT_MK_API_REF.
 # The public codeload fallback does not require gh authentication.
@@ -434,7 +444,7 @@ SWIFT_MK_XCODEBUILD_NO_CACHE_ARGS := COMPILATION_CACHE_ENABLE_CACHING=NO COMPILA
 # Xcode consumers use this DerivedData path for `xcodebuild -derivedDataPath`.
 # The dead-code gate reads the index store from this path.
 # The shared path makes coverage analysis deterministic across repositories.
-SWIFT_MK_DERIVED_DATA ?= $(CURDIR)/.derived-data
+SWIFT_MK_DERIVED_DATA ?= .derived-data
 # Some consumers use relative DerivedData values such as BUILD_DIR=build.
 # xcodebuild resolves build settings from relative DerivedData values against a
 # base other than the consumer working directory. A relative dead-code OBJROOT
@@ -445,7 +455,7 @@ SWIFT_MK_DERIVED_DATA ?= $(CURDIR)/.derived-data
 # loses to a command-line assignment), matching the `override LINT_GATES` hardening
 # pattern. abspath resolves relative values against CURDIR without reading
 # the filesystem.
-override SWIFT_MK_DERIVED_DATA := $(abspath $(if $(strip $(SWIFT_MK_DERIVED_DATA)),$(SWIFT_MK_DERIVED_DATA),$(CURDIR)/.derived-data))
+override SWIFT_MK_DERIVED_DATA := $(abspath $(if $(strip $(SWIFT_MK_DERIVED_DATA)),$(SWIFT_MK_DERIVED_DATA),.derived-data))
 # Worktrees and clones under one cache root can reuse build caches.
 # DerivedData defaults to a checkout-specific path to separate build output.
 # Pool builds use SWIFT_MK_POOL_LOCAL_CACHE for write-heavy package support
@@ -552,7 +562,7 @@ SWIFT_PREFLIGHT_CHECK_CMD ?=
 SWIFT_PREFLIGHT_ENSURE_CMD ?=
 
 SWIFTCHECK_EXTRA_BIN ?=
-SWIFTCHECK_EXTRA_BUILD_REPO ?= $(if $(and $(SWIFT_MK_DEV_DIR),$(wildcard $(SWIFT_MK_DEV_DIR)/swiftcheck/Package.swift)),$(SWIFT_MK_DEV_DIR)/swiftcheck,$(CURDIR)/.make/swiftcheck)
+SWIFTCHECK_EXTRA_BUILD_REPO ?= $(if $(and $(SWIFT_MK_DEV_DIR),$(wildcard $(call swift_mk_path,$(SWIFT_MK_DEV_DIR)/swiftcheck/Package.swift))),$(SWIFT_MK_DEV_DIR)/swiftcheck,$(CURDIR)/.make/swiftcheck)
 SWIFTCHECK_EXTRA_BUILD_PRODUCT ?= swiftcheck-extra
 SWIFTCHECK_EXTRA_FLAGS ?= -no_any -no_anyobject -untyped_json -force_unwrap -force_try -silent_try -silent_catch -banned_direct_output -task_detached -sleep_in_production -fatal_exit -sensitive_log_field -missing_boundary_log -ignored_cleanup_error -missing_section_mark -unrouted_build_tooling -fragile_package_path
 SWIFTCHECK_EXTRA_TARGETS ?= $(SWIFTLINT_TARGETS)
@@ -692,7 +702,7 @@ clean:
 		rm -rf .build; \
 		rm -rf .make/.build; \
 		root=$$(cd "$(CURDIR)" 2>/dev/null && pwd -P) || root="$(CURDIR)"; \
-		dd="$(abspath $(SWIFT_MK_DERIVED_DATA))"; \
+		dd="$(SWIFT_MK_DERIVED_DATA)"; \
 		parent=$$(cd "$$(dirname "$$dd")" 2>/dev/null && pwd -P); \
 		if [ -n "$$parent" ]; then dd="$$parent/$$(basename "$$dd")"; fi; \
 		if [ -e "$$dd" ] && [ ! -d "$$dd" ]; then \
@@ -717,7 +727,7 @@ swift-mk-bin:
 # make still runs swift-mk-bin to check binary freshness when the file exists.
 # Under make -j, the file rule and freshness stamp cannot run the unlocked
 # resolver concurrently because make runs their shared prerequisite once.
-$(SWIFT_MK_BIN): | swift-mk-bin
+$(call swift_mk_path,$(SWIFT_MK_BIN)): | swift-mk-bin
 
 # xcode-file-header renders Xcode file-header macros from the current git
 # identity for newly created files. The renderer rewrites the plist only when

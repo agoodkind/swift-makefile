@@ -60,6 +60,15 @@ func classifyDeadcodeFailureDetectsCrashedCoverageBuild() {
 }
 
 @Test
+func rejectsPeripheryBuildErrorEvenWhenItReturnsFindingStatus() throws {
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { removeTemporary(file.path) }
+  let error = "Error: Shell command 'swift build --build-tests' returned exit status '64':"
+  try error.write(to: file, atomically: true, encoding: .utf8)
+  #expect(Lint.reportDeadcodeBuildFailure(rawPath: file.path, status: 1))
+}
+
+@Test
 func classifyDeadcodeFailureFallsBackToUnknown() {
   let raw = ["periphery: some unexpected error", "Error: Found 1 issue"]
   #expect(Lint.classifyDeadcodeFailure(rawLines: raw) == .unknown)

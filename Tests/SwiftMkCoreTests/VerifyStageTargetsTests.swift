@@ -274,7 +274,7 @@ enum VerifyStageTargetsTests {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .appendingPathComponent(relativePath)
-        .path
+        .path.replacingOccurrences(of: " ", with: "\\ ")
     }
   }
 }
