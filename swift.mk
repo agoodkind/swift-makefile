@@ -74,21 +74,28 @@ SWIFT_MK_BUILD_REPO ?=
 # path.
 SWIFT_MK_CODELOAD_BASE ?= https://codeload.github.com
 
-# Trace initialization runs during makefile parsing.
-# Missing trace scripts do not stop parsing.
-# The development-directory guard prevents an empty SWIFT_MK_DEV_DIR from
-# selecting /scripts/swift-mk-trace.sh.
-# Make splits lists on spaces. Escape only when a path enters a list.
+# Make needs escaped spaces in file lists. Shell commands use the original path.
 swift_mk_space := $(subst ,, )
 swift_mk_path = $(subst $(swift_mk_space),\ ,$(1))
-SWIFT_MK_TRACE_SCRIPT := $(firstword \
-	$(wildcard $(dir $(lastword $(MAKEFILE_LIST)))scripts/swift-mk-trace.sh) \
-	$(wildcard .make/scripts/swift-mk-trace.sh))
-ifneq ($(strip $(SWIFT_MK_DEV_DIR)),)
-ifneq ($(wildcard $(call swift_mk_path,$(SWIFT_MK_DEV_DIR)/scripts/swift-mk-trace.sh)),)
-SWIFT_MK_TRACE_SCRIPT := $(SWIFT_MK_DEV_DIR)/scripts/swift-mk-trace.sh
-endif
-endif
+swift_mk_existing = $(if $(wildcard $(call swift_mk_path,$(1))),$(1))
+
+SWIFT_MK_SELF := $(lastword $(MAKEFILE_LIST))
+SWIFT_MK_SELF_DIR := $(abspath $(dir $(SWIFT_MK_SELF)))
+SWIFT_MK_SNAPSHOT_DIR := $(CURDIR)/.make
+
+# Use a local engine file when available. Consumers otherwise use the snapshot.
+SWIFT_MK_LOCAL_DIR := $(or $(SWIFT_MK_DEV_DIR),$(SWIFT_MK_SELF_DIR))
+swift_mk_local_file = $(call swift_mk_existing,$(SWIFT_MK_LOCAL_DIR)/$(1))
+swift_mk_root_for = $(if $(call swift_mk_local_file,$(1)),$(SWIFT_MK_LOCAL_DIR),$(SWIFT_MK_SNAPSHOT_DIR))
+swift_mk_file = $(call swift_mk_root_for,$(1))/$(1)
+
+SWIFT_MK_FETCHED_SCRIPT_DIR := $(SWIFT_MK_SNAPSHOT_DIR)/scripts
+SWIFT_MK_HELPER_DIR := $(call swift_mk_root_for,scripts/swift-mk-build.sh)/scripts
+SWIFT_MK_FETCH_SCRIPT := $(SWIFT_MK_HELPER_DIR)/swift-mk-fetch-one.sh
+SWIFT_MK_BIN ?= $(SWIFT_MK_SNAPSHOT_DIR)/swift-mk
+SWIFT_MK_NOTICES_FILE := $(call swift_mk_file,notices.txt)
+
+SWIFT_MK_TRACE_SCRIPT := $(call swift_mk_existing,$(call swift_mk_file,scripts/swift-mk-trace.sh))
 ifneq ($(strip $(SWIFT_MK_TRACE_SCRIPT)),)
 ifeq ($(strip $(TRACEPARENT)),)
 # The parse-time shell command does not interpolate caller-supplied
@@ -120,51 +127,6 @@ ifeq ($(filter Makefile makefile GNUmakefile,$(SWIFT_MK_ENTRY_BASENAME)),)
 SWIFT_MK_RECURSIVE_MAKE_ARGS := -f $(SWIFT_MK_ENTRY_MAKEFILE)
 endif
 
-SWIFT_MK_SELF := $(lastword $(MAKEFILE_LIST))
-SWIFT_MK_SELF_DIR := $(abspath $(dir $(SWIFT_MK_SELF)))
-
-# SwiftPM derives a path dependency's identity from its directory basename.
-# A Tools manifest using `package: "swift-makefile"` requires that identity.
-# A checkout with a different basename fails to resolve that dependency.
-# The normalization symlink supplies the required basename.
-# The basename guard avoids linking an already-normalized symlink to itself.
-ifneq ($(strip $(SWIFT_MK_DEV_DIR)),)
-ifneq ($(shell basename "$(SWIFT_MK_DEV_DIR)"),swift-makefile)
-override SWIFT_MK_DEV_DIR := $(shell dev_dir=$$(cd "$(SWIFT_MK_DEV_DIR)" && pwd -P) && mkdir -p "$(CURDIR)/.make/dev" && ln -sfn "$$dev_dir" "$(CURDIR)/.make/dev/swift-makefile" && printf '%s' "$(CURDIR)/.make/dev/swift-makefile")
-ifeq ($(SWIFT_MK_DEV_DIR),)
-$(error swift-makefile could not resolve SWIFT_MK_DEV_DIR)
-endif
-endif
-endif
-
-# A nested Tools package can fail to resolve its repository path dependency
-# when a worktree basename differs from the package identity in its manifest.
-# The self-reference uses `.package(path: "../.make/dev/<name>")`.
-# The value of <name> is the parent directory name of Git's common directory.
-# Linked worktrees share that common directory.
-# The self-reference does not require an environment variable.
-# The swiftcheck-extra `fragile_package_path` rule requires the self-reference
-# symlink instead of a bare `..`.
-#
-# The top-level guard prevents the self-reference from targeting a subdirectory.
-# Recursive `make -C <subdir>` uses the repository's common directory with
-# CURDIR set to the subdirectory. A self-reference created under the
-# subdirectory could replace the SWIFT_MK_DEV_DIR symlink when the names match.
-SWIFT_MK_REPO_NAME := $(shell common=$$(git -C "$(CURDIR)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && basename "$$(dirname "$$common")")
-SWIFT_MK_GIT_TOPLEVEL := $(shell git -C "$(CURDIR)" rev-parse --show-toplevel 2>/dev/null)
-ifneq ($(strip $(SWIFT_MK_REPO_NAME)),)
-ifeq ($(CURDIR),$(SWIFT_MK_GIT_TOPLEVEL))
-SWIFT_MK_SELF_LINK := $(shell mkdir -p "$(CURDIR)/.make/dev" && ln -sfn "$(CURDIR)" "$(CURDIR)/.make/dev/$(SWIFT_MK_REPO_NAME)" && printf '%s' "$(CURDIR)/.make/dev/$(SWIFT_MK_REPO_NAME)")
-endif
-endif
-
-SWIFT_MK_LOCAL_SCRIPT_DIR := $(if $(strip $(SWIFT_MK_DEV_DIR)),$(SWIFT_MK_DEV_DIR)/scripts,$(SWIFT_MK_SELF_DIR)/scripts)
-SWIFT_MK_FETCHED_SCRIPT_DIR := $(CURDIR)/.make/scripts
-SWIFT_MK_HELPER_DIR := $(if $(wildcard $(call swift_mk_path,$(SWIFT_MK_LOCAL_SCRIPT_DIR)/swift-mk-build.sh)),$(SWIFT_MK_LOCAL_SCRIPT_DIR),$(SWIFT_MK_FETCHED_SCRIPT_DIR))
-SWIFT_MK_FETCH_SCRIPT := $(SWIFT_MK_HELPER_DIR)/swift-mk-fetch-one.sh
-SWIFT_MK_BIN ?= $(CURDIR)/.make/swift-mk
-SWIFT_MK_LOCAL_NOTICES := $(if $(strip $(SWIFT_MK_DEV_DIR)),$(SWIFT_MK_DEV_DIR)/notices.txt,$(SWIFT_MK_SELF_DIR)/notices.txt)
-SWIFT_MK_NOTICES_FILE := $(if $(wildcard $(call swift_mk_path,$(SWIFT_MK_LOCAL_NOTICES))),$(SWIFT_MK_LOCAL_NOTICES),$(CURDIR)/.make/notices.txt)
 
 # The snapshot recipe extracts every engine file from one tarball at SWIFT_MK_API_REF.
 # The public codeload fallback does not require gh authentication.
@@ -261,6 +223,22 @@ else ifneq ($(strip $(SWIFT_MK_SNAPSHOT_CURRENT)),1)
 # The first extraction installs the helper. Running it in this parse records
 # any selected release before the first binary resolve.
 SWIFT_MK_SNAPSHOT := $(call swift_mk_snapshot)$(call swift_mk_run_snapshot_helper,1)
+endif
+endif
+
+# SwiftPM uses directory names to identify path dependencies.
+# Resolve links after provisioning the scripts for a fresh checkout.
+SWIFT_MK_LINK_SCRIPT := $(SWIFT_MK_HELPER_DIR)/swift-mk-package-links.sh
+ifneq ($(and $(SWIFT_MK_DEV_DIR),$(call swift_mk_local_file,scripts/swift-mk-build.sh)),)
+override SWIFT_MK_DEV_DIR := $(shell bash "$(SWIFT_MK_LINK_SCRIPT)" engine "$(SWIFT_MK_DEV_DIR)")
+ifeq ($(SWIFT_MK_DEV_DIR),)
+$(error swift-makefile could not resolve SWIFT_MK_DEV_DIR)
+endif
+endif
+ifneq ($(wildcard .git),)
+SWIFT_MK_SELF_LINK := $(shell bash "$(SWIFT_MK_LINK_SCRIPT)" checkout)
+ifeq ($(SWIFT_MK_SELF_LINK),)
+$(error swift-makefile could not create the checkout link)
 endif
 endif
 
@@ -562,7 +540,7 @@ SWIFT_PREFLIGHT_CHECK_CMD ?=
 SWIFT_PREFLIGHT_ENSURE_CMD ?=
 
 SWIFTCHECK_EXTRA_BIN ?=
-SWIFTCHECK_EXTRA_BUILD_REPO ?= $(if $(and $(SWIFT_MK_DEV_DIR),$(wildcard $(call swift_mk_path,$(SWIFT_MK_DEV_DIR)/swiftcheck/Package.swift))),$(SWIFT_MK_DEV_DIR)/swiftcheck,$(CURDIR)/.make/swiftcheck)
+SWIFTCHECK_EXTRA_BUILD_REPO ?= $(call swift_mk_root_for,swiftcheck/Package.swift)/swiftcheck
 SWIFTCHECK_EXTRA_BUILD_PRODUCT ?= swiftcheck-extra
 SWIFTCHECK_EXTRA_FLAGS ?= -no_any -no_anyobject -untyped_json -force_unwrap -force_try -silent_try -silent_catch -banned_direct_output -task_detached -sleep_in_production -fatal_exit -sensitive_log_field -missing_boundary_log -ignored_cleanup_error -missing_section_mark -unrouted_build_tooling -fragile_package_path
 SWIFTCHECK_EXTRA_TARGETS ?= $(SWIFTLINT_TARGETS)

@@ -154,9 +154,11 @@ private struct GuardConsumer {
       to: root.appendingPathComponent("swift-build.mk"))
     let scripts = root.appendingPathComponent("scripts", isDirectory: true)
     try manager.createDirectory(at: scripts, withIntermediateDirectories: true)
-    try manager.copyItem(
-      at: repository.appendingPathComponent("scripts/swift-mk-fresh-key.sh"),
-      to: scripts.appendingPathComponent("swift-mk-fresh-key.sh"))
+    for script in ["swift-mk-fresh-inputs.sh", "swift-mk-fresh-key.sh"] {
+      try manager.copyItem(
+        at: repository.appendingPathComponent("scripts").appendingPathComponent(script),
+        to: scripts.appendingPathComponent(script))
+    }
   }
 
   func editSource() throws {
