@@ -283,7 +283,7 @@ jobs:
     timeout-minutes: ${{ fromJSON(needs.route-verify.outputs.timeout_minutes) }}
     permissions:
       contents: read
-      checks: write
+      statuses: write
     steps:
       - uses: actions/checkout@v7
         if: ${{ needs.route-verify.outputs.run == 'true' }}
@@ -340,7 +340,7 @@ jobs:
     timeout-minutes: ${{ fromJSON(needs.route-verify.outputs.timeout_minutes) }}
     permissions:
       contents: read
-      checks: write
+      statuses: write
     steps:
       - uses: actions/checkout@v7
         with:

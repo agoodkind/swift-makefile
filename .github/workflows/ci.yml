@@ -9,11 +9,11 @@ concurrency:
   cancel-in-progress: true
 
 # A called workflow cannot hold a permission the caller withheld, so the stage
-# check runs the Verify job publishes need `checks: write` granted here.
+# statuses the Verify job publishes need `statuses: write` granted here.
 permissions:
   contents: read
   actions: write
-  checks: write
+  statuses: write
 
 jobs:
   # The caller job id is the middle segment of every reusable-workflow status
