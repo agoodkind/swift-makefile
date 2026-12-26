@@ -1,0 +1,25 @@
+# Composite GitHub Action that waits for CI on the pull request below in a stack.
+#
+# Caller:
+#   .github/workflows/_ci.yml (wait-for-downstack)
+#
+# Requirements:
+#   The calling job must grant `actions: read` and `contents: read`.
+
+name: Wait for downstack CI
+description: Wait until the caller's workflow finishes on the base branch of a stacked pull request.
+
+inputs:
+  base-branch:
+    description: Base branch of the stacked pull request.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Wait for downstack CI
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+      run: bash "${GITHUB_ACTION_PATH}/wait.sh"

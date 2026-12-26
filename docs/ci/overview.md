@@ -26,6 +26,12 @@ The release stages never lint. The quality gates finish before the release build
 
 A consumer that turns this on drops the `pull_request` trigger from its release workflow, so the release pipeline runs only on a merge or a manual dispatch.
 
+## Stacked pull requests
+
+CI on a stacked pull request waits for the pull request below it. When the base branch is not the default branch, the `wait-for-downstack` job watches the same workflow on the base branch's newest commit. Routing starts after that run succeeds, so a waiting pull request does not occupy a macOS runner. If that run does not succeed, Verify fails without starting a macOS job.
+
+Each pull request waits for the one directly below it, so a stack runs from bottom to top. The wait ends after 350 minutes, because GitHub stops a hosted job after 360 minutes.
+
 ## Skip detector
 
 CI skips Verify when a pull request changes nothing the build or lint family depends on. The required Verify check still reports green, and the decision requires no consumer configuration.
