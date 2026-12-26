@@ -279,7 +279,8 @@ public enum CacheService {
       weeklyEpoch: probe("date", ["-u", "+%Yw%U"], fallback: "0000w00"),
       compileWriter: writer,
       compileRunUnique: compileRunUnique(),
-      isCompileWriter: isCompileWriterGate(writer))
+      isCompileWriter: isCompileWriterGate(writer),
+      isRemoteCASConnected: !Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH").isEmpty)
   }
 
   /// The gates that actually compile the package and therefore own the compile cache.
