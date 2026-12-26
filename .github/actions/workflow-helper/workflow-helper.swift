@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 // Keep the reusable workflow's macOS planning, Make invocation, artifact
-// resolution, notarization, checksum refresh, and check-run publishing in one
+// resolution, notarization, checksum refresh, and stage status publishing in one
 // typed Swift helper.
 
 private enum WorkflowMode: String {
@@ -16,6 +16,26 @@ private enum WorkflowMode: String {
   case runGateTargets = "run-gate-targets"
   case runReleaseBuild = "run-release-build"
   case verifyPublishedRelease = "verify-published-release"
+}
+
+private enum StageConclusion: String {
+  case cancelled
+  case failure
+  case skipped
+  case success
+
+  // A commit status does not have cancelled or skipped states. A cancelled stage
+  // must block a merge, and a skipped stage must satisfy a required check.
+  var commitStatusState: String {
+    switch self {
+    case .cancelled:
+      return "error"
+    case .failure:
+      return "failure"
+    case .skipped, .success:
+      return "success"
+    }
+  }
 }
 
 private enum WorkflowHelperError: LocalizedError {
@@ -473,9 +493,9 @@ private func runGateTargets(environment: Environment) throws {
           signingArguments: signingArguments
         )
       )
-      publishCheckRun(
+      publishStageStatus(
         name: checkName,
-        conclusion: "success",
+        conclusion: .success,
         headSHA: headSHA,
         repository: repository
       )
@@ -504,17 +524,17 @@ private func finalizeStageChecks(environment: Environment) throws {
 
   let verifyStages = ["Build", "Tests", "Quality"]
   if verifyStages.allSatisfy({ completed.contains($0) }) {
-    let releaseConclusion: String
+    let releaseConclusion: StageConclusion
     if !signRelease {
-      releaseConclusion = "skipped"
+      releaseConclusion = .skipped
     } else if releaseOutcome == "success" {
-      releaseConclusion = "success"
+      releaseConclusion = .success
     } else if releaseOutcome == "cancelled" {
-      releaseConclusion = "cancelled"
+      releaseConclusion = .cancelled
     } else {
-      releaseConclusion = "failure"
+      releaseConclusion = .failure
     }
-    publishCheckRun(
+    publishStageStatus(
       name: "Release dry run",
       conclusion: releaseConclusion,
       headSHA: headSHA,
@@ -523,18 +543,18 @@ private func finalizeStageChecks(environment: Environment) throws {
     return
   }
 
-  var conclusion = targetsOutcome == "cancelled" ? "cancelled" : "failure"
+  var conclusion: StageConclusion = targetsOutcome == "cancelled" ? .cancelled : .failure
   for stageName in ["Build", "Tests", "Quality", "Release dry run"] {
     if completed.contains(stageName) {
       continue
     }
-    publishCheckRun(
+    publishStageStatus(
       name: stageName,
       conclusion: conclusion,
       headSHA: headSHA,
       repository: repository
     )
-    conclusion = "cancelled"
+    conclusion = .cancelled
   }
 }
 
@@ -813,21 +833,22 @@ private func verifyPublishedRelease(environment: Environment) throws {
   }
 }
 
-private func publishCheckRun(
+// GitHub can store a check run in the check suite of an unrelated workflow.
+// A commit status does not belong to a check suite.
+private func publishStageStatus(
   name checkName: String,
-  conclusion: String,
+  conclusion: StageConclusion,
   headSHA: String,
   repository: String
 ) {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   process.arguments = [
-    "gh", "api", "repos/\(repository)/check-runs",
+    "gh", "api", "repos/\(repository)/statuses/\(headSHA)",
     "--method", "POST",
-    "--field", "name=\(checkName)",
-    "--field", "head_sha=\(headSHA)",
-    "--field", "status=completed",
-    "--field", "conclusion=\(conclusion)",
+    "--field", "context=\(checkName)",
+    "--field", "state=\(conclusion.commitStatusState)",
+    "--field", "description=\(conclusion.rawValue)",
   ]
   let outputPipe = Pipe()
   process.standardOutput = outputPipe

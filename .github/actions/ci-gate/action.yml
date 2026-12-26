@@ -111,7 +111,7 @@ inputs:
   release-dry-run:
     description: >-
       Run the verify gate as separate build, test, and quality stages and publish
-      one named check run per stage.
+      one named commit status per stage.
     required: false
     default: "false"
   sign-release:
@@ -127,7 +127,7 @@ inputs:
     required: false
     default: dist
   head-sha:
-    description: Optional commit SHA override for published check runs.
+    description: Optional commit SHA override for published commit statuses.
     required: false
     default: ""
   local-pool-capacity-url:
