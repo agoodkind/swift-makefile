@@ -51,6 +51,8 @@ public enum CachePlan {
     /// Whether this gate actually compiles. Only a compiling gate restores and saves
     /// the compile cache, so a lint gate cannot freeze an empty pile.
     public var isCompileWriter: Bool
+    /// Whether the job uses the remote CAS instead of the build and compile caches.
+    public var isRemoteCASConnected: Bool
 
     public init(
       profile: String,
@@ -64,7 +66,8 @@ public enum CachePlan {
       weeklyEpoch: String,
       compileWriter: String = "",
       compileRunUnique: String = "",
-      isCompileWriter: Bool = false
+      isCompileWriter: Bool = false,
+      isRemoteCASConnected: Bool = false
     ) {
       self.profile = profile
       self.version = version
@@ -78,6 +81,7 @@ public enum CachePlan {
       self.compileWriter = compileWriter
       self.compileRunUnique = compileRunUnique
       self.isCompileWriter = isCompileWriter
+      self.isRemoteCASConnected = isRemoteCASConnected
     }
   }
 
@@ -128,7 +132,7 @@ public enum CachePlan {
     switch profile {
     case "safe":
       dependencyEnabled = true
-      buildEnabled = true
+      buildEnabled = !inputs.isRemoteCASConnected
     case "dependencies", "dependency", "deps":
       dependencyEnabled = true
       buildEnabled = false
@@ -155,7 +159,8 @@ public enum CachePlan {
     // The compile cache rolls: it participates only on a compiling gate, and only when
     // any caching is on (the same profiles that restore the cross-commit dependency
     // bucket). A lint gate never touches it, so it cannot freeze an empty pile.
-    let compileEnabled = dependencyEnabled && inputs.isCompileWriter
+    let compileEnabled =
+      dependencyEnabled && inputs.isCompileWriter && !inputs.isRemoteCASConnected
     let writer = sanitizeKeyPart(inputs.compileWriter.isEmpty ? "gate" : inputs.compileWriter)
     let runUnique = sanitizeKeyPart(inputs.compileRunUnique.isEmpty ? "0" : inputs.compileRunUnique)
     // The weekly epoch caps the rolling history: within a week the family is stable so

@@ -29,7 +29,8 @@ private func goldenInputs(
   buildHash: String = "cafef00d",
   compileWriter: String = "",
   compileRunUnique: String = "",
-  isCompileWriter: Bool = false
+  isCompileWriter: Bool = false,
+  isRemoteCASConnected: Bool = false
 ) -> CachePlan.Inputs {
   CachePlan.Inputs(
     profile: profile,
@@ -43,7 +44,8 @@ private func goldenInputs(
     weeklyEpoch: "2026w25",
     compileWriter: compileWriter,
     compileRunUnique: compileRunUnique,
-    isCompileWriter: isCompileWriter)
+    isCompileWriter: isCompileWriter,
+    isRemoteCASConnected: isRemoteCASConnected)
 }
 
 @Test
@@ -126,6 +128,18 @@ func compileCacheRollsForACompilingGate() throws {
       "\(goldenPrefix)-compile-2026w25-deps-deadbeef-build-",
       "\(goldenPrefix)-compile-2026w25-deps-deadbeef-",
     ])
+  #expect(result.dependencyCacheEnabled)
+  #expect(result.buildCacheEnabled)
+
+  let connected = try CachePlan.compute(
+    goldenInputs(
+      compileWriter: "build",
+      compileRunUnique: "1001-1",
+      isCompileWriter: true,
+      isRemoteCASConnected: true))
+  #expect(connected.dependencyCacheEnabled)
+  #expect(!connected.buildCacheEnabled)
+  #expect(!connected.compileCacheEnabled)
 }
 
 @Test
