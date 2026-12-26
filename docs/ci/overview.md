@@ -28,9 +28,9 @@ A consumer that turns this on drops the `pull_request` trigger from its release 
 
 ## Stacked pull requests
 
-CI on a stacked pull request waits for the pull request below it. When the base branch is not the default branch, the `wait-for-downstack` job watches the same workflow on the base branch's newest commit. Routing starts after that run succeeds, so a waiting pull request does not occupy a macOS runner. If that run does not succeed, Verify fails without starting a macOS job.
+By default, CI runs on every pull request in a stack at the same time. A consumer that sets `wait-for-downstack: true` makes CI on a stacked pull request wait for the pull request below it. When the base branch is not the default branch, the `wait-for-downstack` job watches the same workflow on the base branch's newest commit. Routing starts after that run succeeds, so a waiting pull request does not occupy a macOS runner. If that run does not succeed, Verify fails without starting a macOS job.
 
-Each pull request waits for the one directly below it, so a stack runs from bottom to top. The wait ends after 350 minutes, because GitHub stops a hosted job after 360 minutes.
+With the option on, each pull request waits for the one directly below it, so a stack runs from bottom to top. The wait ends after 350 minutes, because GitHub stops a hosted job after 360 minutes.
 
 ## Skip detector
 

@@ -86,6 +86,12 @@ on:
       skip-unchanged:
         type: boolean
         default: true
+      wait-for-downstack:
+        description: >-
+          Start macOS jobs on a stacked pull request only after CI succeeds on
+          the pull request below it.
+        type: boolean
+        default: false
     outputs:
       changed:
         value: ${{ jobs.changes.outputs.changed }}
@@ -178,7 +184,7 @@ jobs:
 
   wait-for-downstack:
     name: Wait for Downstack CI
-    if: ${{ github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch }}
+    if: ${{ inputs.wait-for-downstack && github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch }}
     runs-on: ubuntu-latest
     # GitHub stops a hosted job after 360 minutes.
     timeout-minutes: 350
