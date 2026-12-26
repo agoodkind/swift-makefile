@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Resolves or builds swift-mk, shares pool binaries, and runs `swift-mk cache plan`.
-# Caller: .github/actions/setup-build-env/action.yml ("Build swift-mk and compute cache plan").
+# Resolves or builds swift-mk and shares pool binaries.
+# Caller: .github/actions/setup-build-env/action.yml ("Build swift-mk").
 # Required env: SWIFT_MK_SRC, SWIFT_MK_SRC_HASH, GITHUB_ENV, RUNNER_TEMP.
 # Optional env: SWIFT_MK_POOL, SWIFT_MK_POOL_CACHE_ROOT, SWIFT_MK_BUILD_SCRATCH_PATH,
 #   TOOLCHAIN_CACHE_HIT, GITHUB_REPOSITORY, GITHUB_ACTION_REPOSITORY, GITHUB_ACTION_REF.
@@ -164,7 +164,6 @@ main() {
         # empty regions as zeros unless TAR_OPTIONS adds --sparse.
         printf 'TAR_OPTIONS=--sparse\n' >> "${ENV_FILE}"
     fi
-    "${BIN_PATH}" cache plan
     printf 'SWIFT_MK_BIN=%s\n' "${BIN_PATH}" >> "${ENV_FILE}"
     printf 'SWIFT_MK_BIN_VERIFIED=1\n' >> "${ENV_FILE}"
 }

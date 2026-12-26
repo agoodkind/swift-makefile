@@ -269,19 +269,12 @@ runs:
         IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
       run: bash "${GITHUB_ACTION_PATH}/start-cas-proxy.sh"
 
-    - name: Build swift-mk and compute cache plan
-      id: cache-plan
+    - name: Build swift-mk
       shell: bash
       env:
         SWIFT_MK_SRC: ${{ steps.swift-mk-src.outputs.dir }}
         SWIFT_MK_SRC_HASH: ${{ steps.swift-mk-src.outputs.hash }}
         TOOLCHAIN_CACHE_HIT: ${{ steps.swift-mk-toolchain.outputs.cache-hit }}
-        CACHE_PROFILE: ${{ inputs.cache-profile }}
-        CACHE_VERSION: ${{ inputs.cache-version }}
-        SWIFT_MK_CI_GATE: ${{ inputs.gate }}
-        DEPENDENCY_HASH: ${{ steps.dependency-hash.outputs.value }}
-        BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'swiftcheck/Package.swift', 'swiftcheck/Package.resolved', 'project.yml', 'Makefile') }}
-        EXTRA_CACHE_PATHS: ${{ inputs.extra-cache-paths }}
       run: bash "${GITHUB_ACTION_PATH}/resolve-swift-mk.sh"
 
     - name: Start remote CAS proxy
@@ -293,6 +286,19 @@ runs:
         CAPACITY_TOKEN: ${{ inputs.capacity-token }}
         IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
       run: '"${SWIFT_MK_BIN}" cache start-cas-proxy'
+
+    # Run after both proxy steps. The plan reads the CAS socket path they export.
+    - name: Compute cache plan
+      id: cache-plan
+      shell: bash
+      env:
+        CACHE_PROFILE: ${{ inputs.cache-profile }}
+        CACHE_VERSION: ${{ inputs.cache-version }}
+        SWIFT_MK_CI_GATE: ${{ inputs.gate }}
+        DEPENDENCY_HASH: ${{ steps.dependency-hash.outputs.value }}
+        BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'swiftcheck/Package.swift', 'swiftcheck/Package.resolved', 'project.yml', 'Makefile') }}
+        EXTRA_CACHE_PATHS: ${{ inputs.extra-cache-paths }}
+      run: '"${SWIFT_MK_BIN}" cache plan'
 
     - name: Restore dependency cache
       if: steps.cache-plan.outputs.dependency-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
@@ -310,7 +316,7 @@ runs:
         restore-keys: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_RESTORE_KEYS }}
 
     - name: Restore build intermediate cache
-      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1' && env.SWIFT_MK_CAS_REMOTE_SERVICE_PATH == ''
+      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
       uses: actions/cache@v5
       with:
         path: ${{ env.SWIFT_MK_CACHE_BUILD_PATHS }}
@@ -324,7 +330,7 @@ runs:
     # an empty pile over a full one. Restore-keys prefer this gate's own latest pile,
     # then any sibling gate's pile for the same dependencies.
     - name: Restore and roll compile cache
-      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1' && env.SWIFT_MK_CAS_REMOTE_SERVICE_PATH == ''
+      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
       uses: actions/cache@v5
       with:
         path: ${{ env.SWIFT_MK_CACHE_COMPILE_PATHS }}
