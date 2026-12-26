@@ -184,8 +184,9 @@ jobs:
 
   wait-for-downstack:
     name: Wait for Downstack CI
-    if: ${{ inputs.wait-for-downstack && github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch }}
+    needs: swift-image
     runs-on: ubuntu-latest
+    container: ${{ needs.swift-image.outputs.image }}
     # GitHub stops a hosted job after 360 minutes.
     timeout-minutes: 350
     permissions:
@@ -200,15 +201,19 @@ jobs:
           path: .swift-makefile
           fetch-depth: 1
 
+      - name: Setup Linux swift-mk
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+
       - name: Wait for downstack CI
-        uses: ./.swift-makefile/.github/actions/wait-for-downstack
-        with:
-          base-branch: ${{ github.base_ref }}
+        run: '"${SWIFT_MK_BIN}" wait-for-downstack'
+        env:
+          SWIFT_MK_WAIT_FOR_DOWNSTACK: ${{ inputs.wait-for-downstack }}
+          SWIFT_MK_PR_BASE_BRANCH: ${{ github.base_ref }}
+          SWIFT_MK_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
   route-verify:
     name: Route Verify Job
     needs: [changes, wait-for-downstack]
-    if: ${{ !cancelled() && contains(fromJSON('["success", "skipped"]'), needs.wait-for-downstack.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -384,10 +389,10 @@ jobs:
 
   verify:
     name: Verify
-    # GitHub accepts a skipped required check, so Verify must run and fail when the
-    # downstack wait did not succeed.
-    if: ${{ !cancelled() && (needs.route-verify.result != 'skipped' || !contains(fromJSON('["success", "skipped"]'), needs.wait-for-downstack.result)) }}
-    needs: [wait-for-downstack, route-verify, verify-pool, verify-hosted]
+    # GitHub accepts a skipped required check. Verify runs and fails when an earlier
+    # job did not succeed.
+    if: ${{ !cancelled() }}
+    needs: [route-verify, verify-pool, verify-hosted]
     outputs:
       run: ${{ needs.route-verify.outputs.run }}
     runs-on: ubuntu-latest

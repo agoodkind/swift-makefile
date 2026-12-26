@@ -9,109 +9,97 @@
 import Foundation
 import Testing
 
+@testable import SwiftMkCore
+
 // MARK: - WaitForDownstackTests
 
 enum WaitForDownstackTests {
   struct Scenario: Sendable, CustomTestStringConvertible {
     let testDescription: String
-    /// State of the downstack run at each check. The last state repeats.
-    let states: [String]
-    let exitCode: Int32
-    let checks: Int
+    /// Newest run at each check, as "status" or "status conclusion". Empty means no run.
+    let runs: [String]
+    let succeeds: Bool
   }
 
   static let scenarios = [
     Scenario(
       testDescription: "waits for a running check, then passes",
-      states: ["queued null", "in_progress null", "completed \"success\""],
-      exitCode: 0,
-      checks: 3),
+      runs: ["queued", "in_progress", "completed success"],
+      succeeds: true),
     Scenario(
       testDescription: "fails after a repeated failure",
-      states: ["completed \"failure\""],
-      exitCode: 1,
-      checks: 2),
+      runs: ["completed failure", "completed failure"],
+      succeeds: false),
     Scenario(
       testDescription: "keeps waiting when a canceled run restarts",
-      states: ["completed \"cancelled\"", "queued null", "completed \"success\""],
-      exitCode: 0,
-      checks: 3),
+      runs: ["completed cancelled", "queued", "completed success"],
+      succeeds: true),
     Scenario(
       testDescription: "passes when the base branch has no run",
-      states: ["missing"],
-      exitCode: 0,
-      checks: 2),
+      runs: ["", ""],
+      succeeds: true),
   ]
 
+  /// The first branch only shares a name prefix with the base branch.
+  private static let references = """
+    [{"ref":"refs/heads/below-2","object":{"sha":"x"}},
+    {"ref":"refs/heads/below","object":{"sha":"s"}}]
+    """
+
   @Test(arguments: scenarios)
-  static func followsDownstackRun(_ scenario: Scenario) throws {
-    let files = FileManager.default
-    let root = files.temporaryDirectory.appendingPathComponent("downstack-\(UUID().uuidString)")
-    try files.createDirectory(at: root, withIntermediateDirectories: true)
-    defer {
-      let removal = Result { try files.removeItem(at: root) }
-      if case .failure(let error) = removal {
-        Issue.record("could not remove \(root.path): \(error)")
-      }
-    }
-    let states = scenario.states.joined(separator: "\n") + "\n"
-    try states.write(
-      to: root.appendingPathComponent("states"),
-      atomically: true,
-      encoding: .utf8)
-    let gh = root.appendingPathComponent("gh")
-    try fakeGH.write(to: gh, atomically: true, encoding: .utf8)
-    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
-
-    let repository = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = [
-      "bash", repository.appendingPathComponent(".github/actions/wait-for-downstack/wait.sh").path,
-    ]
-    var environment = ProcessInfo.processInfo.environment
-    environment["PATH"] = root.path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
-    environment["FAKE_ROOT"] = root.path
-    environment["GH_TOKEN"] = "unused"
-    environment["BASE_BRANCH"] = "below"
-    environment["GITHUB_REPOSITORY"] = "owner/repo"
-    environment["GITHUB_WORKFLOW_REF"] = "owner/repo/.github/workflows/ci.yml@refs/pull/2/merge"
-    environment["POLL_INTERVAL_SECONDS"] = "0"
-    process.environment = environment
-    process.standardOutput = FileHandle.nullDevice
-    try process.run()
-    process.waitUntilExit()
-
-    let checks = try String(contentsOf: root.appendingPathComponent("checks"), encoding: .utf8)
-    #expect(process.terminationStatus == scenario.exitCode)
-    #expect(checks.count == scenario.checks)
+  static func followsDownstackRun(_ scenario: Scenario) {
+    let target = DownstackWait.Target(
+      repository: "owner/repo",
+      workflowPath: DownstackWait.workflowPath(
+        reference: "owner/repo/.github/workflows/ci.yml@refs/pull/2/merge",
+        repository: "owner/repo"),
+      branch: "below")
+    var remaining = scenario.runs
+    var pauses = 0
+    let succeeded = DownstackWait.wait(
+      for: target,
+      fetch: { path in
+        if path.contains("matching-refs") { return Data(references.utf8) }
+        #expect(path.contains("head_sha=s&"))
+        return runList(newest: remaining.removeFirst())
+      },
+      pause: { pauses += 1 })
+    #expect(succeeded == scenario.succeeds)
+    #expect(remaining.isEmpty)
+    #expect(pauses == scenario.runs.count - 1)
   }
 
-  /// Stands in for `gh api`: returns the branch, then the next run state for each check.
-  private static let fakeGH = #"""
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [[ "$2" == *matching-refs* ]]; then
-      echo '[{"ref":"refs/heads/below-2","object":{"sha":"x"}},{"ref":"refs/heads/below","object":{"sha":"s"}}]'
-      exit 0
-    fi
-    [[ "$2" == *head_sha=s* ]]
-    printf '.' >> "$FAKE_ROOT/checks"
-    line="$(wc -c < "$FAKE_ROOT/checks" | tr -d ' ')"
-    last="$(wc -l < "$FAKE_ROOT/states" | tr -d ' ')"
-    state="$(sed -n "$((line < last ? line : last))p" "$FAKE_ROOT/states")"
-    other='{"id":9,"path":".github/workflows/other.yml","status":"completed","conclusion":"failure","html_url":"u"}'
-    if [[ "$state" == missing ]]; then
-      echo "{\"workflow_runs\":[$other]}"
-      exit 0
-    fi
-    read -r status conclusion <<< "$state"
-    old='{"id":1,"path":".github/workflows/ci.yml","status":"completed","conclusion":"cancelled","html_url":"u"}'
-    new="{\"id\":2,\"path\":\".github/workflows/ci.yml\",\"html_url\":\"u\","
-    new+="\"status\":\"$status\",\"conclusion\":$conclusion}"
-    echo "{\"workflow_runs\":[$old,$new,$other]}"
-    """#
+  @Test
+  static func startsWhenBaseBranchIsDeleted() {
+    let target = DownstackWait.Target(
+      repository: "owner/repo",
+      workflowPath: "ci.yml",
+      branch: "gone")
+    let succeeded = DownstackWait.wait(
+      for: target,
+      fetch: { _ in Data("[]".utf8) },
+      pause: { Issue.record("waited for a deleted branch") })
+    #expect(succeeded)
+  }
+
+  /// An older canceled run and a failure in another workflow must not affect the result.
+  private static func runList(newest: String) -> Data {
+    var runs = [
+      #"{"id":3,"path":"other.yml","status":"completed","conclusion":"failure","html_url":"u"}"#
+    ]
+    let fields = newest.split(separator: " ")
+    if let status = fields.first {
+      let conclusion = fields.count > 1 ? "\"\(fields[1])\"" : "null"
+      let path = ".github/workflows/ci.yml"
+      runs.append(
+        """
+        {"id":1,"path":"\(path)","status":"completed","conclusion":"cancelled","html_url":"u"}
+        """)
+      runs.append(
+        """
+        {"id":2,"path":"\(path)","status":"\(status)","conclusion":\(conclusion),"html_url":"u"}
+        """)
+    }
+    return Data("{\"workflow_runs\":[\(runs.joined(separator: ","))]}".utf8)
+  }
 }
