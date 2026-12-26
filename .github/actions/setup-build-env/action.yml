@@ -310,7 +310,7 @@ runs:
         restore-keys: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_RESTORE_KEYS }}
 
     - name: Restore build intermediate cache
-      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
+      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1' && env.SWIFT_MK_CAS_REMOTE_SERVICE_PATH == ''
       uses: actions/cache@v5
       with:
         path: ${{ env.SWIFT_MK_CACHE_BUILD_PATHS }}
@@ -324,7 +324,7 @@ runs:
     # an empty pile over a full one. Restore-keys prefer this gate's own latest pile,
     # then any sibling gate's pile for the same dependencies.
     - name: Restore and roll compile cache
-      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
+      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1' && env.SWIFT_MK_CAS_REMOTE_SERVICE_PATH == ''
       uses: actions/cache@v5
       with:
         path: ${{ env.SWIFT_MK_CACHE_COMPILE_PATHS }}
