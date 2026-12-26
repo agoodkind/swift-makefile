@@ -6,7 +6,8 @@ set -euo pipefail
 # Required env: SWIFT_MK_SRC, SWIFT_MK_SRC_HASH, GITHUB_ENV, RUNNER_TEMP.
 # Optional env: SWIFT_MK_POOL, SWIFT_MK_POOL_CACHE_ROOT, SWIFT_MK_BUILD_SCRATCH_PATH,
 #   TOOLCHAIN_CACHE_HIT, GITHUB_REPOSITORY, GITHUB_ACTION_REPOSITORY, GITHUB_ACTION_REF.
-# Exports SWIFT_MK_BIN and SWIFT_MK_BIN_VERIFIED=1 to GITHUB_ENV; exits nonzero on failure.
+# Exports SWIFT_MK_BIN and SWIFT_MK_BIN_VERIFIED=1 to GITHUB_ENV, plus TAR_OPTIONS on
+#   hosted runners; exits nonzero on failure.
 
 readonly SWIFT_MK_SRC="${SWIFT_MK_SRC:?SWIFT_MK_SRC is required}"
 readonly SWIFT_MK_SRC_HASH="${SWIFT_MK_SRC_HASH:?SWIFT_MK_SRC_HASH is required}"
@@ -159,6 +160,9 @@ main() {
         resolve_pool
     else
         resolve_hosted
+        # CAS store files are sparse. actions/cache runs GNU tar, which writes their
+        # empty regions as zeros unless TAR_OPTIONS adds --sparse.
+        printf 'TAR_OPTIONS=--sparse\n' >> "${ENV_FILE}"
     fi
     "${BIN_PATH}" cache plan
     printf 'SWIFT_MK_BIN=%s\n' "${BIN_PATH}" >> "${ENV_FILE}"
