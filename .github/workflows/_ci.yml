@@ -86,6 +86,12 @@ on:
       skip-unchanged:
         type: boolean
         default: true
+      wait-for-downstack:
+        description: >-
+          Start macOS jobs on a stacked pull request only after CI succeeds on
+          the pull request below it.
+        type: boolean
+        default: false
     outputs:
       changed:
         value: ${{ jobs.changes.outputs.changed }}
@@ -176,10 +182,38 @@ jobs:
           SWIFT_MK_CI_EXTRA_DIRS: ${{ inputs.extra-dirs }}
         run: bash .swift-makefile/.github/actions/setup-linux-swift-mk/detect-changes.sh
 
+  wait-for-downstack:
+    name: Wait for Downstack CI
+    needs: swift-image
+    runs-on: ubuntu-latest
+    container: ${{ needs.swift-image.outputs.image }}
+    # GitHub stops a hosted job after 360 minutes.
+    timeout-minutes: 350
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
+
+      - name: Setup Linux swift-mk
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+
+      - name: Wait for downstack CI
+        run: '"${SWIFT_MK_BIN}" wait-for-downstack'
+        env:
+          SWIFT_MK_WAIT_FOR_DOWNSTACK: ${{ inputs.wait-for-downstack }}
+          SWIFT_MK_PR_BASE_BRANCH: ${{ github.base_ref }}
+          SWIFT_MK_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
   route-verify:
     name: Route Verify Job
-    needs: [changes]
-    if: ${{ !cancelled() }}
+    needs: [changes, wait-for-downstack]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -355,7 +389,9 @@ jobs:
 
   verify:
     name: Verify
-    if: ${{ !cancelled() && needs.route-verify.result != 'skipped' }}
+    # GitHub accepts a skipped required check. Verify runs and fails when an earlier
+    # job did not succeed.
+    if: ${{ !cancelled() }}
     needs: [route-verify, verify-pool, verify-hosted]
     outputs:
       run: ${{ needs.route-verify.outputs.run }}
