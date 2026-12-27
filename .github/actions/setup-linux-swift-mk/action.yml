@@ -26,41 +26,35 @@ runs:
         echo "source=${key%-*}" >> "${GITHUB_OUTPUT}"
         echo "setup-linux-swift-mk: asset key ${key}"
 
-    # Restore the toolchain cache first, so the swift-makefile repo's own PRs, which can restore
-    # their default-branch cache, get a fast cache hit and never touch the network. The
-    # release-asset download is the fallback for cross-repo consumers whose ref-scoped cache never
-    # hits. Whatever populates the toolchain directory on a miss is saved here at post-job, so a
-    # later same-ref run hits the cache and skips both the download and the build.
-    - name: Restore swift-mk toolchain
-      id: swift-mk-toolchain
+    - name: Restore the Linux swift-mk binary
+      id: binary
       uses: actions/cache@v5
       with:
-        path: ~/.swift-mk-ci-toolchain
-        # Order the key os/arch, then runtime_id (Swift toolchain, glibc, base OS), then the engine
-        # source hash, so the restore-keys prefix below scopes reuse to the identical runtime. The
-        # runtime segment caches the Linux binary independently from the macOS one and from a
-        # different toolchain.
-        key: swift-mk-ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.runtime }}-${{ steps.swift-mk-src.outputs.source }}
-        # Restore the newest prior toolchain directory for this os/arch and runtime when the exact
-        # source key misses, which it does on every engine-source change. The directory holds both
-        # the binary and the `swift-mk-build` scratch, so a prefix restore lets the source-build
-        # fallback recompile incrementally instead of cold. Bounding the prefix by runtime_id keeps
-        # a scratch built against a different toolchain, glibc, or OS from being reused. A
-        # restore-keys (prefix) match sets `cache-hit` to `false`, not `true`, so provide-swift-mk.sh
-        # treats it as a miss and rebuilds and overwrites the binary rather than trusting a stale
-        # one; it preserves only the swift-mk-build scratch, so correctness holds while the build
-        # intermediates are reused.
-        restore-keys: |
-          swift-mk-ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.runtime }}-
+        path: ~/.swift-mk-ci-toolchain/swift-mk
+        key: swift-mk-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.hash }}
 
-    # Provide the binary from the cache, the published release asset, or a source build. The
-    # script fails loud on any real error; only a 404 (no asset published for this source yet)
-    # falls through to the build. See provide-swift-mk.sh.
-    - name: Provide swift-mk
+    - name: Select the cached or published binary
       id: provide
       shell: bash
       env:
-        SWIFT_MK_SRC: ${{ steps.swift-mk-src.outputs.dir }}
-        SWIFT_MK_CACHE_HIT: ${{ steps.swift-mk-toolchain.outputs.cache-hit }}
+        SWIFT_MK_CACHE_HIT: ${{ steps.binary.outputs.cache-hit }}
         SWIFT_MK_ASSET: swift-mk-linux-${{ steps.swift-mk-src.outputs.hash }}
-      run: bash "${GITHUB_ACTION_PATH}/provide-swift-mk.sh"
+      run: bash "${GITHUB_ACTION_PATH}/provide-swift-mk.sh" fetch
+
+    # Only source builds need SwiftPM intermediates. Reuse them across source
+    # changes only when the architecture and runtime match.
+    - name: Restore Linux SwiftPM build files
+      if: steps.provide.outputs.build == 'true'
+      uses: actions/cache@v5
+      with:
+        path: ~/.swift-mk-ci-toolchain/swift-mk-build
+        key: swift-mk-scratch-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.runtime }}-${{ steps.swift-mk-src.outputs.source }}
+        restore-keys: |
+          swift-mk-scratch-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.runtime }}-
+
+    - name: Build Linux swift-mk
+      if: steps.provide.outputs.build == 'true'
+      shell: bash
+      env:
+        SWIFT_MK_SRC: ${{ steps.swift-mk-src.outputs.dir }}
+      run: bash "${GITHUB_ACTION_PATH}/provide-swift-mk.sh" build
