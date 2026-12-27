@@ -427,6 +427,56 @@ swift_mk_download_asset() {
     fi
 }
 
+# Publish only complete images. Concurrent installers can replace an entry
+# with identical bytes, and each checkout verifies its own private copy.
+swift_mk_cache_image() {
+    local image="$1" cache_dir="$2" destination="$3"
+    local temporary
+    mkdir -p "${cache_dir}" || return 1
+    temporary=$(mktemp "${cache_dir}/.download.XXXXXXXX") || return 1
+    if cp "${image}" "${temporary}" && mv -f "${temporary}" "${destination}"; then
+        return 0
+    fi
+    rm -f "${temporary}"
+    return 1
+}
+
+# Fetch the upstream checksum on every installation. The asset URL includes
+# the release origin, repository, tag, platform and architecture.
+swift_mk_verified_image() {
+    local dmg_url="$1" dmg_path="$2" tag="$3" expected_digest="$4"
+    local cache_dir cache_key cached_path actual_digest
+    cache_dir="${SWIFT_MK_CACHE_ROOT:-${HOME:?Set HOME or SWIFT_MK_CACHE_ROOT}/Library/Caches/swift-mk}/releases"
+    cache_key=$(printf '%s\0%s' "${dmg_url}" "${expected_digest}" | shasum -a 256 | awk '{print $1}') || return 1
+    cached_path="${cache_dir}/${cache_key}.dmg"
+    if [[ -f "${cached_path}" ]]; then
+        if cp "${cached_path}" "${dmg_path}" &&
+            actual_digest=$(shasum -a 256 "${dmg_path}" | awk '{ print $1 }') &&
+            [[ "${actual_digest}" == "${expected_digest}" ]]; then
+            return 0
+        fi
+        printf "swift-mk: could not verify cached image %s, downloading release %s again\n" \
+            "${cached_path}" "${tag}" >&2
+    fi
+    if ! swift_mk_download_asset "${dmg_url}" "${dmg_path}" "${tag}" "${SWIFT_MK_ENGINE_ASSET}"; then
+        return 1
+    fi
+    if ! actual_digest=$(shasum -a 256 "${dmg_path}" | awk '{ print $1 }'); then
+        printf "swift-mk: shasum could not hash %s\n" "${dmg_path}" >&2
+        return 1
+    fi
+    if [[ "${actual_digest}" != "${expected_digest}" ]]; then
+        printf "swift-mk: %s for release %s from %s has sha256 %s; %s lists %s\n" \
+            "${SWIFT_MK_ENGINE_ASSET}" "${tag}" "${dmg_url}" "${actual_digest}" \
+            "${SWIFT_MK_CHECKSUMS_ASSET}" "${expected_digest}" >&2
+        return 1
+    fi
+    if ! swift_mk_cache_image "${dmg_path}" "${cache_dir}" "${cached_path}"; then
+        printf "swift-mk: could not cache release %s at %s, using the verified download\n" \
+            "${tag}" "${cached_path}" >&2
+    fi
+}
+
 # Bash suppresses -e here because the caller tests the staging subshell in an if.
 # Every fallible staging step must check its status and return on failure.
 swift_mk_stage_release_engine() {
@@ -439,7 +489,6 @@ swift_mk_stage_release_engine() {
     local dmg_path
     local checksums_path
     local expected_digest
-    local actual_digest
     local mount_dir
     local stage_dir
     local attach_log
@@ -463,26 +512,13 @@ swift_mk_stage_release_engine() {
     if ! swift_mk_download_asset "${checksums_url}" "${checksums_path}" "${tag}" "${SWIFT_MK_CHECKSUMS_ASSET}"; then
         return 1
     fi
-    if ! swift_mk_download_asset "${dmg_url}" "${dmg_path}" "${tag}" "${SWIFT_MK_ENGINE_ASSET}"; then
-        return 1
-    fi
-
-    expected_digest=$(awk -v name="${SWIFT_MK_ENGINE_ASSET}" '$2 == name { print $1 }' "${checksums_path}")
+    expected_digest=$(awk -v name="${SWIFT_MK_ENGINE_ASSET}" '$2 == name { print $1 }' "${checksums_path}") || return 1
     if [[ -z "${expected_digest}" ]]; then
         printf "swift-mk: %s for release %s at %s does not list %s\n" \
             "${SWIFT_MK_CHECKSUMS_ASSET}" "${tag}" "${checksums_url}" "${SWIFT_MK_ENGINE_ASSET}" >&2
         return 1
     fi
-    if ! actual_digest=$(shasum -a 256 "${dmg_path}" | awk '{ print $1 }'); then
-        printf "swift-mk: shasum could not hash %s\n" "${dmg_path}" >&2
-        return 1
-    fi
-    if [[ "${actual_digest}" != "${expected_digest}" ]]; then
-        printf "swift-mk: %s for release %s from %s has sha256 %s; %s lists %s\n" \
-            "${SWIFT_MK_ENGINE_ASSET}" "${tag}" "${dmg_url}" "${actual_digest}" \
-            "${SWIFT_MK_CHECKSUMS_ASSET}" "${expected_digest}" >&2
-        return 1
-    fi
+    swift_mk_verified_image "${dmg_url}" "${dmg_path}" "${tag}" "${expected_digest}" || return 1
 
     if ! mkdir -p "${stage_dir}"; then
         printf "swift-mk: could not create %s\n" "${stage_dir}" >&2

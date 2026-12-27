@@ -42,11 +42,13 @@ A consumer parse selects release mode only when all of these conditions apply:
 
 Every other parse uses the existing `SWIFT_MK_API_REF` snapshot and source build behavior, including a consumer Makefile that sets `SWIFT_MK_API_REF` to another ref.
 
-The provisioning helper sends a HEAD request to `https://github.com/<repo>/releases/latest` and extracts the tag from the redirect to `/releases/tag/<tag>`. GitHub excludes drafts and prereleases from this lookup. The helper extracts the tag's codeload tarball into `.make`, applies the existing ETag validation to that tag, and records the repository and tag in `.make/.swift-mk-release`.
+The helper checks GitHub for the latest stable release. After it installs an official release, it skips the archive request if the latest tag still matches the local release record, installed engine and complete snapshot. Mirrors and other repositories still use ETag validation.
 
 If the latest-release lookup fails outside CI, the helper reuses the installed release only when the release record matches the repository, its tag matches the installed release tag and snapshot marker, and the marker is less than one hour old. As in ref mode, this window starts when the helper provisions the tarball; a later `304` response does not renew it. On reuse, the helper prints a `swift-mk:` warning with the failure reason, lookup URL, reused tag, and marker age, then continues the parse without writing under `.make`. Otherwise, the helper fails the parse with an `error:` line containing the failure reason and lookup URL.
 
-In release mode, `swift-mk-build.sh resolve` does not run `swift build`. It downloads `checksums.txt` and `swift-mk-engine_darwin_arm64.dmg` from the selected release and compares the disk image's SHA-256 digest with the matching line in `checksums.txt`. After the checksum matches, the script mounts the disk image read-only with `hdiutil`, copies `swift-mk` and every `*.bundle` folder into `.make`, and detaches the disk image. A failed download or checksum mismatch fails resolve with the tag, asset name, and URL in the error message.
+Each new installation downloads the release checksums. The installer looks for the disk image in the user's shared cache under `SWIFT_MK_CACHE_ROOT`. It verifies a private copy against the published SHA-256 checksum before mounting it. If the image is missing or fails verification, the installer downloads a fresh copy and verifies it before updating the cache.
+
+The installer mounts the image read-only and copies the engine and its resource bundles into the checkout. The bundle includes the analyzer and lint configuration files. A failed download or checksum mismatch stops installation.
 
 The engine loads `libIndexStore.dylib` through `@rpath`, which lets dyld, the macOS dynamic linker, search configured library folders. The release build records folders inside the build host's Xcode. dyld searches the folder containing `swift-mk` (`@loader_path`) before those folders.
 

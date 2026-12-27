@@ -341,6 +341,14 @@ read_release_record_field() {
     read_kv_field "${RELEASE_RECORD_PATH}" "$1"
 }
 
+# Only the official repository publishes immutable releases. Mirrors and
+# alternate repositories still need conditional archive requests.
+official_release_source() {
+    [[ "${SWIFT_MK_API_REPO}" == "agoodkind/swift-makefile" &&
+        "${SWIFT_MK_RELEASE_BASE}" == "https://github.com" &&
+        "${SWIFT_MK_CODELOAD_BASE}" == "https://codeload.github.com" ]]
+}
+
 write_marker() {
     local etag_value="$1"
 
@@ -348,6 +356,9 @@ write_marker() {
         printf 'ref=%s\n' "${SWIFT_MK_API_REF}"
         printf 'etag=%s\n' "${etag_value}"
         printf 'timestamp=%s\n' "$(current_epoch_seconds)"
+        if official_release_source; then
+            printf 'official_source=1\n'
+        fi
         if running_in_ci; then
             printf 'run_id=%s\n' "${GITHUB_RUN_ID}"
         fi
@@ -777,6 +788,7 @@ resolve_latest_release_tag() {
 }
 
 recorded_release_reusable() {
+    local latest_tag="${1:-}"
     local recorded_repo
     local recorded_tag
     local installed_tag
@@ -814,7 +826,13 @@ recorded_release_reusable() {
     if ! assets_complete "${MAKE_DIR}"; then
         return 1
     fi
-    marker_is_recent
+    if [[ -z "${latest_tag}" ]]; then
+        # Offline reuse still requires a recent snapshot.
+        marker_is_recent
+        return
+    fi
+    [[ "${recorded_tag}" == "${latest_tag}" &&
+        "$(read_marker_field official_source)" == "1" ]] && official_release_source
 }
 
 serve_recorded_release_with_warning() {
@@ -963,6 +981,9 @@ main() {
             return 1
         fi
         rm -f "${lookup_log}" "${lookup_reason}"
+        if recorded_release_reusable "${release_tag}"; then
+            return 0
+        fi
         SWIFT_MK_API_REF="${release_tag}"
     else
         if ! clear_release_record; then

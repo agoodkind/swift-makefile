@@ -115,6 +115,7 @@ private func runCiReleaseCommand(
   let script = BootstrapHelperRunner.repositoryRoot() + "/scripts/swift-mk-build.sh"
   var environment = [
     "SWIFT_MK_BIN": binPath,
+    "SWIFT_MK_CACHE_ROOT": (binPath as NSString).deletingLastPathComponent,
     "SWIFT_MK_API_REPO": engineRepository,
     "SWIFT_MK_RELEASE_BASE": server.codeloadBase,
   ]

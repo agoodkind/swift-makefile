@@ -121,7 +121,8 @@ public enum Swiftcheck {
   static func bundledAnalyzer(nextTo engine: URL) -> URL {
     engine.deletingLastPathComponent()
       .appendingPathComponent(LintResources.bundleName)
-      .appendingPathComponent("Contents/MacOS/\(toolName)")
+      // Creating Contents makes Foundation stop searching the flat SwiftPM bundle for lint resources.
+      .appendingPathComponent(toolName)
   }
 
   static func configuredBin(

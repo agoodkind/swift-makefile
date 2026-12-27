@@ -94,13 +94,7 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
     let directory = try temporaryConsumer()
     defer { removeIfPresent(directory) }
 
-    let helper = await runHelper(
-      directory: directory,
-      environment: [
-        "SWIFT_MK_API_REF_PINNED": "",
-        "SWIFT_MK_CODELOAD_BASE": server.codeloadBase,
-        "SWIFT_MK_RELEASE_BASE": server.codeloadBase,
-      ])
+    let helper = await runReleaseHelper(directory: directory, server: server)
     #expect(helper.status == 0, "helper failed: \(helper.stderr)")
     #expect(
       readMakeFile(directory, ".swift-mk-release")
@@ -117,8 +111,11 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
       directory: directory, server: server, swiftInvocations: swiftInvocations)
     #expect(second.status == 0, "second resolve failed: \(second.stderr)")
 
+    try await checkSiblingInstallation(
+      cacheRoot: directory, server: server, swiftInvocations: swiftInvocations)
     let engineDownloads = server.requests().filter { $0.path == paths.engine }
-    #expect(engineDownloads.count == 1, "a recorded tag with a present binary skips the download")
+    #expect(engineDownloads.count == 1, "both checkouts should share the verified download")
+    #expect(server.requests().filter { $0.path == paths.checksums }.count == 2)
     #expect(!FileManager.default.fileExists(atPath: swiftInvocations), "release mode ran swift")
 
     let launched = await OffPoolWork.run {
@@ -126,7 +123,11 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
     }
     #expect(launched.stdout == "version: \(releaseTag)\n")
     #expect(readMakeFile(directory, "swift-mk.release-tag") == "\(releaseTag)\n")
-    #expect(readMakeFile(directory, "\(resourceBundleName)/\(resourceFileName)") != nil)
+    let bundleURL = URL(fileURLWithPath: makePath(directory, resourceBundleName))
+    let bundle = try #require(Bundle(url: bundleURL))
+    let config = try #require(bundle.url(forResource: "swiftlint", withExtension: "yml"))
+    let contents = try Data(contentsOf: config)
+    #expect(contents == Data("# swiftlint\n".utf8))
     let engine = URL(fileURLWithPath: makePath(directory, "swift-mk"))
     let analyzer = try #require(Swiftcheck.configuredBin(engine: engine, configured: ""))
     let flags = await OffPoolWork.run { Shell.run(analyzer, ["-flags"]) }
@@ -137,6 +138,52 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
       atPath: makePath(directory, indexStoreLibraryName))
     #expect(linkTarget.hasSuffix("/usr/lib/\(indexStoreLibraryName)"))
     #expect(FileManager.default.fileExists(atPath: linkTarget))
+  }
+}
+
+private func checkSiblingInstallation(
+  cacheRoot: String, server: FetchServer, swiftInvocations: String
+) async throws {
+  let sibling = try temporaryConsumer()
+  defer { removeIfPresent(sibling) }
+  let provisioned = await runReleaseHelper(directory: sibling, server: server)
+  #expect(provisioned.status == 0, "\(provisioned.stderr)")
+  let shared = await resolveEngine(
+    directory: sibling, server: server, swiftInvocations: swiftInvocations, cacheRoot: cacheRoot)
+  #expect(shared.status == 0, "sibling install failed: \(shared.stderr)")
+  #expect(readMakeFile(sibling, "swift-mk.release-tag") == "\(releaseTag)\n")
+}
+
+@Test
+func releaseModeSkipsArchiveValidationOnlyForTheInstalledOfficialRelease() async throws {
+  try await FetchServer.withServer(files: engineFiles()) { server in
+    let paths = ReleasePaths(repository: engineRepository)
+    serveRelease(server, paths: paths, dmg: [], checksums: "")
+    let directory = try temporaryConsumer()
+    defer { removeIfPresent(directory) }
+    let curl = directory + "/curl"
+    let root = BootstrapHelperRunner.repositoryRoot()
+    try FileManager.default.copyItem(
+      atPath: root + "/Tests/SwiftMkCoreTests/Fixtures/release-curl.sh", toPath: curl)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: writableDirectoryMode], ofItemAtPath: curl)
+    let environment = [
+      "PATH": directory + ":" + pathWithoutGh,
+      "SWIFT_MK_API_REF_PINNED": "",
+      "TEST_SERVER": server.codeloadBase,
+    ]
+    let first = await runHelper(directory: directory, environment: environment)
+    #expect(first.status == 0, "\(first.stderr)")
+    try writeMakeFile(directory, "swift-mk.release-tag", releaseTag + "\n")
+    let second = await runHelper(directory: directory, environment: environment)
+    #expect(second.status == 0, "\(second.stderr)")
+    let archive = "/\(engineRepository)/tar.gz/\(releaseTag)"
+    #expect(server.requests().filter { $0.path == paths.latest }.count == 2)
+    #expect(server.requests().filter { $0.path == archive }.count == 1)
+
+    let mirror = await runReleaseHelper(directory: directory, server: server)
+    #expect(mirror.status == 0, "\(mirror.stderr)")
+    #expect(server.requests().filter { $0.path == archive }.count == 2)
   }
 }
 
@@ -293,6 +340,7 @@ private func runConsumerMake(
     "GITHUB_RUN_ID": "",
     "SWIFT_MK_DEV_DIR": "",
     "SWIFT_MK_BASE_URL": server.codeloadBase + rawBasePath,
+    "SWIFT_MK_CACHE_ROOT": directory,
     "SWIFT_MK_CODELOAD_BASE": server.codeloadBase,
     "SWIFT_MK_RELEASE_BASE": server.codeloadBase,
     "SWIFT_INVOCATIONS_FILE": swiftInvocations,
@@ -359,7 +407,7 @@ func serveRelease(
 /// Shell.run waits for a subprocess. OffPoolWork keeps that wait off the threads
 /// Swift uses for async tests.
 private func resolveEngine(
-  directory: String, server: FetchServer, swiftInvocations: String
+  directory: String, server: FetchServer, swiftInvocations: String, cacheRoot: String? = nil
 ) async -> Shell.Result {
   let script = BootstrapHelperRunner.repositoryRoot() + "/scripts/swift-mk-build.sh"
   let fakeBin = (directory as NSString).appendingPathComponent("fakebin")
@@ -369,6 +417,7 @@ private func resolveEngine(
   let environment = [
     "PATH": fakeBin + ":" + inheritedPath,
     "SWIFT_MK_ROOT": directory,
+    "SWIFT_MK_CACHE_ROOT": cacheRoot ?? directory,
     "SWIFT_MK_BIN": makePath(directory, "swift-mk"),
     "SWIFT_MK_BIN_VERIFIED": "",
     "SWIFT_MK_DEV_DIR": "",
