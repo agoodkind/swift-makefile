@@ -8,57 +8,64 @@
 	swift-mk-sync update-swift-mk smoke-fetch update-consumers update-consumers-dry-run log-audit install-hooks xcode-file-header
 
 help::
-	@printf '%s\n' 'Canonical entry points:'
-	@printf '  %-40s %s\n' 'build' 'run build-check, then execute SWIFT_BUILD_CMD'
-	@printf '  %-40s %s\n' 'SWIFT_XCODE_ALLOW_PROVISIONING_UPDATES=1' 'allow Xcode to update signing profiles during builds and tests'
-	@printf '  %-40s %s\n' 'verify' 'run the verify build and test (default the normal build and test), then the source quality gates'
-	@printf '  %-40s %s\n' 'SWIFT_VERIFY_BUILD_CMD=...' 'override the verify build command; default SWIFT_BUILD_CMD'
-	@printf '  %-40s %s\n' 'SWIFT_VERIFY_TEST_CMD=...' 'override the verify test command; default SWIFT_TEST_CMD'
-	@printf '  %-40s %s\n' 'build FORCE=1' 'force a full build, skipping the freshness no-op'
-	@printf '  %-40s %s\n' 'build SWIFT_MK_BUILD_FRESH=0' 'disable the freshness no-op for this run'
-	@printf '  %-40s %s\n' 'run' 'run build, then execute SWIFT_RUN_CMD'
-	@printf '  %-40s %s\n' 'deploy' 'run build, then execute SWIFT_DEPLOY_CMD'
-	@printf '  %-40s %s\n' 'install' 'alias for deploy'
-	@printf '  %-40s %s\n' 'generate' 'execute SWIFT_GENERATE_CMD when configured'
-	@printf '  %-40s %s\n' 'clean' 'remove .build and the engine DerivedData'
-	@printf '  %-40s %s\n' 'check' 'alias for lint'
-	@printf '  %-40s %s\n' 'lint' 'run every lint gate'
-	@printf '  %-40s %s\n' 'build-check' 'run lint and audit'
-	@printf '  %-40s %s\n' 'fmt' 'apply swift-format in place'
-	@printf '  %-40s %s\n' 'test' 'execute SWIFT_TEST_CMD'
-	@printf '  %-40s %s\n' 'analyze' 'run deadcode analysis and SWIFT_ANALYZE_CMD'
-	@printf '  %-40s %s\n' 'audit' 'run dependency audit and SWIFT_AUDIT_EXTRA_CMD'
-	@printf '\n%s\n' 'Consumer preflight rail:'
-	@printf '  %-40s %s\n' 'SWIFT_PREFLIGHT_CHECK_CMD=...' 'assert a build requirement before the gate chain'
-	@printf '  %-40s %s\n' 'SWIFT_PREFLIGHT_ENSURE_CMD=...' 'establish the requirement when the check misses'
-	@printf '\n%s\n' 'Build caching:'
-	@printf '  %-40s %s\n' 'SWIFT_MK_SWIFT_CACHE=auto|1|0' 'default local SwiftPM and Xcode cache policy'
-	@printf '  %-40s %s\n' 'SWIFT_MK_SWIFTPM_CACHE=auto|1|0' 'override SwiftPM cache policy'
-	@printf '  %-40s %s\n' 'SWIFT_MK_XCODE_CACHE=auto|1|0' 'override local Xcode compilation cache policy'
-	@printf '  %-40s %s\n' 'SWIFT_MK_XCODE_CACHE_PREFIX_MAP=auto|1|0' 'remap absolute paths for cross-runner cache hits'
-	@printf '  %-40s %s\n' 'SWIFT_MK_XCODE_CACHE_PATH=...|off' 'shared CAS store path, kept outside DerivedData'
-	@printf '  %-40s %s\n' 'SWIFT_MK_XCODE_CACHE_DIAGNOSTICS=1' 'emit Xcode compilation cache diagnostic remarks'
-	@printf '  %-40s %s\n' 'SWIFT_MK_SWIFTPM_CACHE_PATH=...' 'relocate the swift build compilation cache store (on by default, no opt-out)'
-	@printf '  %-40s %s\n' 'SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS=1' 'emit swift build compilation cache diagnostic remarks'
-	@printf '  %-40s %s\n' 'SWIFT_MK_SWIFTPM_CACHE_ARGS=...' 'override shared SwiftPM cache flags'
-	@printf '  %-40s %s\n' 'ccache/sccache' 'C-family cache tools; not Swift compilation caches'
-	@printf '\n%s\n' 'Scoped iteration:'
-	@printf '  %-40s %s\n' 'lint-diff' 'run scoped lint against staged Swift files'
-	@printf '  %-40s %s\n' 'lint-files LINT_FILES=...' 'run scoped lint against listed files'
-	@printf '\n%s\n' 'Lint sub-targets:'
-	@printf '  %-40s %s\n' 'lint-tools' 'install or verify swift-format, SwiftLint, Periphery, and osv-scanner'
-	@printf '  %-40s %s\n' 'lint-swiftlint' 'SwiftLint with baseline gate'
-	@printf '  %-40s %s\n' 'lint-format' 'swift-format diff gate'
-	@printf '  %-40s %s\n' 'lint-complexity' 'SwiftLint metrics with baseline gate'
-	@printf '  %-40s %s\n' 'lint-deadcode' 'Periphery with baseline gate'
-	@printf '  %-40s %s\n' 'swiftcheck-extra' 'custom SwiftSyntax analyzers with baseline gate'
-	@printf '\n%s\n' 'Baseline maintenance (maintainer use, guarded by BASELINE_CONFIRM and BASELINE_TOKEN):'
-	@printf '  %-40s %s\n' 'baseline' 'refresh the recorded baselines'
-	@printf '\n%s\n' 'Pipeline maintenance:'
-	@printf '  %-40s %s\n' 'swift-mk-sync / update-swift-mk' 'refresh swift.mk, helper scripts, configs, modules, and swiftcheck source'
-	@printf '  %-40s %s\n' 'smoke-fetch' 'force a fetch-path smoke run'
-	@printf '  %-40s %s\n' 'update-consumers' 'refresh every opted-in consumer repo'
-	@printf '  %-40s %s\n' 'update-consumers-dry-run' 'show fleet update work without writes'
+	@printf '%s\n' \
+		'Canonical entry points:' \
+		'  build                                    run build-check, then execute SWIFT_BUILD_CMD' \
+		'  SWIFT_XCODE_ALLOW_PROVISIONING_UPDATES=1 allow Xcode to update signing profiles during builds and tests' \
+		'  verify                                   run the verify build and test (default the normal build and test), then the source quality gates' \
+		'  SWIFT_VERIFY_BUILD_CMD=...               override the verify build command; default SWIFT_BUILD_CMD' \
+		'  SWIFT_VERIFY_TEST_CMD=...                override the verify test command; default SWIFT_TEST_CMD' \
+		'  build FORCE=1                            force a full build, skipping the freshness no-op' \
+		'  build SWIFT_MK_BUILD_FRESH=0             disable the freshness no-op for this run' \
+		'  run                                      run build, then execute SWIFT_RUN_CMD' \
+		'  deploy                                   run build, then execute SWIFT_DEPLOY_CMD' \
+		'  install                                  alias for deploy' \
+		'  generate                                 execute SWIFT_GENERATE_CMD when configured' \
+		'  clean                                    remove .build and the engine DerivedData' \
+		'  check                                    alias for lint' \
+		'  lint                                     run every lint gate' \
+		'  build-check                              run lint and audit' \
+		'  fmt                                      apply swift-format in place' \
+		'  test                                     execute SWIFT_TEST_CMD' \
+		'  analyze                                  run deadcode analysis and SWIFT_ANALYZE_CMD' \
+		'  audit                                    run dependency audit and SWIFT_AUDIT_EXTRA_CMD' \
+		'' \
+		'Consumer preflight rail:' \
+		'  SWIFT_PREFLIGHT_CHECK_CMD=...            assert a build requirement before the gate chain' \
+		'  SWIFT_PREFLIGHT_ENSURE_CMD=...           establish the requirement when the check misses' \
+		'' \
+		'Build caching:' \
+		'  SWIFT_MK_SWIFT_CACHE=auto|1|0            default local SwiftPM and Xcode cache policy' \
+		'  SWIFT_MK_SWIFTPM_CACHE=auto|1|0          override SwiftPM cache policy' \
+		'  SWIFT_MK_XCODE_CACHE=auto|1|0            override local Xcode compilation cache policy' \
+		'  SWIFT_MK_XCODE_CACHE_PREFIX_MAP=auto|1|0 remap absolute paths for cross-runner cache hits' \
+		'  SWIFT_MK_XCODE_CACHE_PATH=...|off        shared CAS store path, kept outside DerivedData' \
+		'  SWIFT_MK_XCODE_CACHE_DIAGNOSTICS=1       emit Xcode compilation cache diagnostic remarks' \
+		'  SWIFT_MK_SWIFTPM_CACHE_PATH=...          relocate the swift build compilation cache store (on by default, no opt-out)' \
+		'  SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS=1     emit swift build compilation cache diagnostic remarks' \
+		'  SWIFT_MK_SWIFTPM_CACHE_ARGS=...          override shared SwiftPM cache flags' \
+		'  ccache/sccache                           C-family cache tools; not Swift compilation caches' \
+		'' \
+		'Scoped iteration:' \
+		'  lint-diff                                run scoped lint against staged Swift files' \
+		'  lint-files LINT_FILES=...                run scoped lint against listed files' \
+		'' \
+		'Lint sub-targets:' \
+		'  lint-tools                               install or verify swift-format, SwiftLint, Periphery, and osv-scanner' \
+		'  lint-swiftlint                           SwiftLint with baseline gate' \
+		'  lint-format                              swift-format diff gate' \
+		'  lint-complexity                          SwiftLint metrics with baseline gate' \
+		'  lint-deadcode                            Periphery with baseline gate' \
+		'  swiftcheck-extra                         custom SwiftSyntax analyzers with baseline gate' \
+		'' \
+		'Baseline maintenance (maintainer use, guarded by BASELINE_CONFIRM and BASELINE_TOKEN):' \
+		'  baseline                                 refresh the recorded baselines' \
+		'' \
+		'Pipeline maintenance:' \
+		'  swift-mk-sync / update-swift-mk          refresh swift.mk, helper scripts, configs, modules, and swiftcheck source' \
+		'  smoke-fetch                              force a fetch-path smoke run' \
+		'  update-consumers                         refresh every opted-in consumer repo' \
+		'  update-consumers-dry-run                 show fleet update work without writes'
 
 ifneq ($(strip $(MAKECMDGOALS)),help)
 
@@ -378,7 +385,19 @@ override OSV_SCANNER_ARGS := --allow-no-lockfiles --config $(SWIFT_MK_OSV_CONFIG
 
 LINT_CONCURRENCY ?= auto
 
-SWIFT_MK_XCODE_VERSION_MAJOR := $(shell xcodebuild_path=$$(command -v xcodebuild || printf ''); if [ -n "$$xcodebuild_path" ]; then version_output=$$("$$xcodebuild_path" -version 2>/dev/null); printf '%s\n' "$$version_output" | awk '/^Xcode / { split($$2, version_parts, "."); print version_parts[1]; exit }'; else printf 0; fi)
+SWIFT_MK_CACHE_ROOT ?= $(HOME)/Library/Caches/swift-mk
+export SWIFT_MK_CACHE_ROOT
+
+# Unknown consumer targets may use the exported build flags.
+swift_mk_non_build_goals := help clean swift-mk-bin swift-mk-notice xcode-file-header \
+	lint-format lint-swiftlint lint-complexity lint-tools fmt audit install-hooks
+ifneq ($(strip $(filter-out $(swift_mk_non_build_goals),$(MAKECMDGOALS))$(if $(MAKECMDGOALS),,default)),)
+SWIFT_MK_CAPABILITIES := $(shell bash "$(SWIFT_MK_HELPER_DIR)/swift-mk-capabilities.sh" "$(SWIFT_MK_CACHE_ROOT)")
+ifeq ($(word 3,$(SWIFT_MK_CAPABILITIES)),)
+$(error swift-makefile could not detect toolchain capabilities)
+endif
+SWIFT_MK_XCODE_VERSION_MAJOR := $(word 1,$(SWIFT_MK_CAPABILITIES))
+endif
 SWIFT_MK_SWIFT_CACHE ?= auto
 SWIFT_MK_SWIFTPM_CACHE ?= $(SWIFT_MK_SWIFT_CACHE)
 SWIFT_MK_XCODE_CACHE ?= $(SWIFT_MK_SWIFT_CACHE)
@@ -438,7 +457,6 @@ override SWIFT_MK_DERIVED_DATA := $(abspath $(if $(strip $(SWIFT_MK_DERIVED_DATA
 # DerivedData defaults to a checkout-specific path to separate build output.
 # Pool builds use SWIFT_MK_POOL_LOCAL_CACHE for write-heavy package support
 # and module-cache state. The SwiftPM clone directory remains on the shared mount.
-SWIFT_MK_CACHE_ROOT ?= $(HOME)/Library/Caches/swift-mk
 SWIFT_MK_MODULE_CACHE ?= $(SWIFT_MK_CACHE_ROOT)/ModuleCache
 SWIFT_MK_SPM_CACHE ?= $(SWIFT_MK_CACHE_ROOT)/SourcePackages
 export SWIFT_MK_MODULE_CACHE
@@ -462,11 +480,11 @@ export SWIFT_MK_SWIFTPM_CACHE_PATH
 # The engine enables caching without a consumer opt-in or opt-out on supported toolchains.
 # The version fallback handles missing frontend help text because Swift 6.3
 # introduced `swift build` compilation caching.
-SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED := $(shell sc=$$(command -v swiftc 2>/dev/null || true); if [ -z "$$sc" ]; then printf 'NO'; elif "$$sc" -frontend -help-hidden 2>&1 | grep -q -- '-cache-compile-job'; then printf 'YES'; else v=$$("$$sc" -version 2>&1 | sed -n 's/.*Swift version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p'); set -- $$v; maj=$${1:-0}; min=$${2:-0}; if [ "$$maj" -gt 6 ] || { [ "$$maj" -eq 6 ] && [ "$$min" -ge 3 ]; }; then printf 'YES'; else printf 'NO'; fi; fi)
+SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED := $(word 2,$(SWIFT_MK_CAPABILITIES))
 export SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED
 # Apple Clang caches C++ compilation jobs in the same LLVM CAS store when the
 # active compiler supports both -fcache-compile-job and -fdepscan=inline.
-SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED := $(shell cc=$$(command -v clang 2>/dev/null || true); if [ -n "$$cc" ] && "$$cc" -cc1 -help 2>&1 | grep -q -- '-fcache-compile-job' && "$$cc" --help-hidden 2>&1 | grep -q -- '-fdepscan='; then printf 'YES'; else printf 'NO'; fi)
+SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED := $(word 3,$(SWIFT_MK_CAPABILITIES))
 export SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED
 # `toolchain generate` uses the exported path for Xcode.app's DerivedData.
 export SWIFT_MK_DERIVED_DATA
@@ -476,7 +494,7 @@ SWIFT_MK_SWIFTPM_CACHE_ENABLED := YES
 else ifneq ($(filter $(SWIFT_MK_SWIFTPM_CACHE),0 false FALSE no NO off OFF),)
 SWIFT_MK_SWIFTPM_CACHE_ENABLED := NO
 endif
-SWIFT_MK_SWIFTPM_CACHE_ARGS_AUTO := $(if $(filter YES,$(SWIFT_MK_SWIFTPM_CACHE_ENABLED)),$(shell swift_path=$$(command -v swift || printf ''); if [ -n "$$swift_path" ]; then build_help=$$("$$swift_path" build --help || true); args=""; printf '%s\n' "$$build_help" | grep -q -- '--enable-dependency-cache' && args="$$args --enable-dependency-cache"; printf '%s\n' "$$build_help" | grep -q -- '--enable-build-manifest-caching' && args="$$args --enable-build-manifest-caching"; printf '%s\n' "$$build_help" | grep -q -- '--manifest-cache' && args="$$args --manifest-cache shared"; printf '%s\n' "$$args" | awk '{$$1=$$1; print}'; fi),)
+SWIFT_MK_SWIFTPM_CACHE_ARGS_AUTO := $(if $(filter YES,$(SWIFT_MK_SWIFTPM_CACHE_ENABLED)),$(wordlist 4,10,$(SWIFT_MK_CAPABILITIES)))
 SWIFT_MK_SWIFTPM_CACHE_ARGS ?= $(SWIFT_MK_SWIFTPM_CACHE_ARGS_AUTO)
 
 SWIFT_MK_GATE_TOKEN_CMD ?= curl -fsSL "https://en.wikipedia.org/api/rest_v1/feed/featured/$$(date -u +%Y/%m/%d)" | jq -r '.tfa.titles.canonical'
