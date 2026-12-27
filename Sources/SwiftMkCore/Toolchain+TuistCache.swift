@@ -75,8 +75,8 @@ extension Toolchain {
     guard !version.isEmpty else {
       return nil
     }
-    let manifestHash = GateProof.fnv1aHexOfFile(at: manifestURL)
-    let resolvedHash = GateProof.fnv1aHexOfFile(at: resolvedURL)
+    let manifestHash = SourceDigest.fnv1aHexOfFile(at: manifestURL)
+    let resolvedHash = SourceDigest.fnv1aHexOfFile(at: resolvedURL)
     return "manifest=\(manifestHash)\nresolved=\(resolvedHash)\ntuist=\(version)\n"
   }
 

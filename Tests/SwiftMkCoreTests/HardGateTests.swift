@@ -48,11 +48,6 @@ enum HardGateTests {
     }
   }
 
-  /// The decoupled gate has no environment skip, on CI or off. A caller that owns
-  /// gating elsewhere routes through `swift-mk build`, whose `GateProof` mark
-  /// authorizes the compile through live process ancestry; environment values must
-  /// never mint a receipt, because anyone can set them. This is the regression test
-  /// for the skip that briefly existed and violated the gate contract.
   @Test
   static func ciEnvironmentAndSkipFlagDoNotSkipTheDecoupledGate() throws {
     try GatedBuildHarness.run(failSwiftlint: true) { setup in

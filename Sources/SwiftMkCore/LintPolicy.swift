@@ -26,7 +26,7 @@ public enum LintSourceSet {
   ]
 
   /// Directory names skipped by the filesystem-walk fallback: build output, caches,
-  /// vcs metadata, and vendored package checkouts, matching the gate-proof digest's
+  /// vcs metadata, and vendored package checkouts, matching the source digest's
   /// exclusions.
   static let excludedDirectories: Set<String> = [
     ".git", ".build", ".make", "DerivedData", "Derived", "Products",

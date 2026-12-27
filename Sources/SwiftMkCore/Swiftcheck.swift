@@ -70,7 +70,7 @@ public enum Swiftcheck {
       entries.append("\(relative)\u{0}\(size)\u{0}\(mtime)")
     }
     entries.sort()
-    return GateProof.fnv1aHex(entries.joined(separator: "\n"))
+    return SourceDigest.fnv1aHex(entries.joined(separator: "\n"))
   }
 
   /// Repo-relative SwiftPM inputs that affect the `swiftcheck-extra` product.
@@ -323,10 +323,9 @@ extension Swiftcheck {
       )
     } catch {
       Output.error("swiftcheck-extra: could not create output directory: \(error)")
+      return false
     }
-    // Build the analyzer through the engine SwiftPM chokepoint (lock, no gate: this
-    // builds swift-mk's own tool while the gate runs), so no raw `swift` lives here.
-    let result = SwiftPM.buildProductInternal(
+    let result = SwiftPM.buildProduct(
       SwiftPM.Request(packagePath: repo, configuration: .release, product: product))
     if result.status != 0 {
       Output.error(

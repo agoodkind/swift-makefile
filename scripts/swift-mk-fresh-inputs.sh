@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Directory timestamps detect additions, deletions and renames.
-# Match the exclusions in GateProof.digestExcludedDirectories.
+# Match the exclusions in SourceDigest.digestExcludedDirectories.
 list_build_inputs() {
     local engine="$1"
     local config

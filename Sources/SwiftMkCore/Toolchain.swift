@@ -129,18 +129,7 @@ public enum Toolchain {
   /// The caller must run the lint gates before compilation.
   @discardableResult
   public static func build(_ request: Request) -> Int32 {
-    // A forbidden signing setting is a caller error, and its check does not depend
-    // on the gate proof. `buildWithoutGateCheck` skips its own check when
-    // `signingAlreadyRejected` is true.
-    if let rejection = rejectionForSigningOverride(request) {
-      return rejection
-    }
-    // A later compile can use the live make ancestor after swift-mk build exits.
-    // A caller without that ancestor needs the GateReceipt overload.
-    if let refusal = GateProof.refusal(entry: "toolchain build") {
-      return refusal
-    }
-    return buildWithoutGateCheck(request, signingAlreadyRejected: true)
+    compileProduct(request)
   }
 
   /// Preserve an inherited XCODE_XCCONFIG_FILE.
@@ -175,22 +164,15 @@ public enum Toolchain {
   /// The dead-code gate calls `buildCoverage(_:)` instead of `buildForTesting(_:)`.
   @discardableResult
   public static func buildForTesting(_ request: Request) -> Int32 {
-    if let refusal = GateProof.refusal(entry: "toolchain build-for-testing") {
-      return refusal
-    }
-    return runXcodebuildForwarding(
+    runXcodebuildForwarding(
       request, actions: ["build-for-testing"], environment: [:])
   }
 
   /// `swiftlint analyze` reads the compiler log at `logPath`.
-  /// Compilation requires gate proof.
   @discardableResult
   public static func buildWritingLog(
     _ request: Request, logPath: String, clean: Bool = false
   ) -> Int32 {
-    if let refusal = GateProof.refusal(entry: "toolchain build --log-path") {
-      return refusal
-    }
     let actions = clean ? ["clean", "build"] : ["build"]
     Output.info("toolchain: xcodebuild \(actions.joined(separator: " ")) -> \(logPath)")
     guard ToolchainPrebuild.run() else {

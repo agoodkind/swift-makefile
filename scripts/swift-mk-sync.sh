@@ -16,10 +16,7 @@ fi
 # contain. The function does not delete the files a build generates.
 # install_from_stage in scripts/swift-mk-bootstrap.sh preserves the same names.
 #
-# .gate and signing.xcconfig are in the preserved names because a nested make
-# can extract a snapshot during a build. A gated build reads .make/.gate/stamp
-# at each compile. xcodebuild reads the path in XCODE_XCCONFIG_FILE for the
-# whole build.
+# Keep signing.xcconfig available to xcodebuild during nested make invocations.
 snapshot_clear_engine() {
     local make_dir="$1"
     find "${make_dir}" -mindepth 1 -maxdepth 1 \
@@ -33,7 +30,6 @@ snapshot_clear_engine() {
         ! -name swift-mk-build \
         ! -name dev \
         ! -name .swift-mk-snapshot-ref \
-        ! -name .gate \
         ! -name signing.xcconfig \
         ! -name swift.mk \
         ! -name '*.log' \

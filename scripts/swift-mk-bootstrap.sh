@@ -593,13 +593,13 @@ install_from_stage() {
 
     if [[ -d "${MAKE_DIR}" ]]; then
         # Capture find output and check its exit status before reading so a find
-        # failure cannot silently drop build.lock or .gate during the swap.
+        # failure cannot silently drop build.lock during the swap.
         if ! find "${MAKE_DIR}" -mindepth 1 -maxdepth 1 \
             \( -name logs -o -name build.lock -o -name swift-mk -o -name swift-mk.key \
                -o -name swift-mk.release-tag -o -name libIndexStore.dylib \
                -o -name '*.bundle' \
                -o -name swift-mk-build -o -name dev -o -name .swift-mk-snapshot-ref \
-               -o -name .gate -o -name signing.xcconfig \
+               -o -name signing.xcconfig \
                -o -name swift.mk -o -name '*.log' \) -print0 \
             > "${preserve_list}" 2>"${preserve_log}"; then
             printf 'error: could not enumerate the runtime files to preserve (find failed): %s\n' \

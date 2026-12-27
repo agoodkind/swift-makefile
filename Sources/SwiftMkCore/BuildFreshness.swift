@@ -15,11 +15,11 @@ import Foundation
 /// unchanged.
 ///
 /// The record lives at `.make/.build/last-success` as fixed-order `key=value`
-/// text, mirroring `GateProof.Stamp`. Freshness layers four checks, cheapest
+/// text. Freshness layers four checks, cheapest
 /// first: the caller's opaque config key, the exact set of product paths, that
 /// every product still exists on disk, then a source-change digest.
 ///
-/// The digest is two-tier on purpose. The mtime digest (`GateProof.sourceDigest`)
+/// The digest is two-tier on purpose. The mtime digest (`SourceDigest.sourceDigest`)
 /// is a fast path that stats files without reading them, so an untouched tree is
 /// judged fresh with no I/O over file bodies. When mtimes have churned but the
 /// bytes are identical (a checkout, a touch, a no-op formatter pass), the mtime
@@ -42,7 +42,7 @@ public enum BuildFreshness {
     context: PathContext, configKey: String, productPaths: [String], variant: String = ""
   ) {
     let record = Record(
-      mtimeDigest: GateProof.sourceDigest(context: context),
+      mtimeDigest: SourceDigest.sourceDigest(context: context),
       contentDigest: contentDigest(context: context),
       configKey: configKey,
       productPaths: productPaths)
@@ -83,7 +83,7 @@ public enum BuildFreshness {
         return false
       }
     }
-    if GateProof.sourceDigest(context: context) == record.mtimeDigest {
+    if SourceDigest.sourceDigest(context: context) == record.mtimeDigest {
       return true
     }
     return contentDigest(context: context) == record.contentDigest
@@ -96,7 +96,7 @@ public enum BuildFreshness {
   static let hexadecimalRadix = 16
 
   /// A stable digest of the tracked source set bound to file contents rather than
-  /// mtime, over the same file set and exclusions as `GateProof.sourceDigest`.
+  /// mtime, over the same file set and exclusions as `SourceDigest.sourceDigest`.
   /// Streams each file through a per-file content hash and folds the sorted
   /// `path\u{0}sizeHex\u{0}contentHex` entries, so no file is fully resident and
   /// the whole set never loads at once. Returns the same "empty" sentinel as
@@ -104,7 +104,7 @@ public enum BuildFreshness {
   /// on that boundary.
   static func contentDigest(context: PathContext) -> String {
     var entries: [String] = []
-    let started = GateProof.forEachTrackedSource(context: context) { relative, url in
+    let started = SourceDigest.forEachTrackedSource(context: context) { relative, url in
       var size = 0
       do {
         size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -114,14 +114,14 @@ public enum BuildFreshness {
         Output.warning("build-freshness: could not stat \(url.path) for size: \(error)")
       }
       let sizeHex = String(size, radix: hexadecimalRadix)
-      let contentHex = GateProof.fnv1aHexOfFile(at: url)
+      let contentHex = SourceDigest.fnv1aHexOfFile(at: url)
       entries.append("\(relative)\u{0}\(sizeHex)\u{0}\(contentHex)")
     }
     guard started else {
       return "empty"
     }
     entries.sort()
-    return GateProof.fnv1aHex(entries.joined(separator: "\n"))
+    return SourceDigest.fnv1aHex(entries.joined(separator: "\n"))
   }
 
   // MARK: Record model
