@@ -247,6 +247,64 @@ func isTestPathAcceptsRepoRootRelativeTestsDirectory() {
   #expect(!isTestPath("Sources/SwiftMkCore/Toolchain.swift"))
 }
 
+#if os(macOS)
+  @Test
+  func cachedFindingsRequireMatchingAnalyzerRulesPathAndSource() throws {
+    let directory = try createTemporaryDirectory()
+    let url = directory.appendingPathComponent("cache.json")
+    let binary = Data("first build".utf8)
+    let path = "Sources/Boundary.swift"
+    let source = boundaryWithoutLogFixture
+    let rules: Set<Rule> = [.missingBoundaryLog]
+    let cache = FileAnalysisCache(url: url, rules: rules, binary: binary)
+    let expected = cache.findings(path: path, source: source) {
+      auditFile(path: path, sourceText: source, enabledRules: rules)
+    }
+    #expect(expected.count == 1)
+    cache.save()
+
+    let next = FileAnalysisCache(url: url, rules: rules, binary: binary)
+    let reused = next.findings(path: path, source: source) {
+      Issue.record("The analyzer parsed an unchanged file again.")
+      return []
+    }
+    #expect(reused == expected)
+    let moved = next.findings(path: "Tests/Boundary.swift", source: source) { [] }
+    #expect(moved.isEmpty)
+    let edited = next.findings(path: path, source: dataMentionFixture) { [] }
+    #expect(edited.isEmpty)
+
+    let otherRules = FileAnalysisCache(url: url, rules: [.forceTry], binary: binary)
+    let reconfigured = otherRules.findings(path: path, source: source) { [] }
+    #expect(reconfigured.isEmpty)
+    let rebuilt = FileAnalysisCache(url: url, rules: rules, binary: Data("next build".utf8))
+    let upgraded = rebuilt.findings(path: path, source: source) { [] }
+    #expect(upgraded.isEmpty)
+    try FileManager.default.removeItem(at: directory)
+  }
+
+  @Test
+  func scanUpdatesCachedFilesAndRecoversFromInvalidCache() throws {
+    let directory = try createTemporaryDirectory()
+    let file = directory.appendingPathComponent("Boundary.swift")
+    let cache = directory.appendingPathComponent("cache.json")
+    func findings() throws -> [Violation] {
+      try scan(paths: [directory.path], enabledRules: [.missingBoundaryLog], cacheURL: cache)
+    }
+    try dataMentionFixture.write(to: file, atomically: true, encoding: .utf8)
+    #expect(try findings().isEmpty)
+    try boundaryWithoutLogFixture.write(to: file, atomically: true, encoding: .utf8)
+    let expected = try findings()
+    #expect(expected.count == 1)
+    #expect(try findings() == expected)
+    try Data("invalid cache".utf8).write(to: cache)
+    #expect(try findings() == expected)
+    try FileManager.default.removeItem(at: file)
+    #expect(try findings().isEmpty)
+    try FileManager.default.removeItem(at: directory)
+  }
+#endif
+
 private func createTemporaryDirectory() throws -> URL {
   let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
     UUID().uuidString)

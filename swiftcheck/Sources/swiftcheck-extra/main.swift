@@ -58,9 +58,20 @@ func parseOptions() throws -> (rules: Set<Rule>, paths: [String]) {
   return (enabledRules, paths)
 }
 
+func localCacheURL() -> URL? {
+  let environment = ProcessInfo.processInfo.environment
+  guard environment["CI"] == nil, environment["GITHUB_ACTIONS"] == nil,
+    FileManager.default.fileExists(atPath: ".make")
+  else {
+    return nil
+  }
+  return URL(fileURLWithPath: ".make/swiftcheck-findings.json")
+}
+
 do {
   let options = try parseOptions()
-  let violations = try scan(paths: options.paths, enabledRules: options.rules)
+  let violations = try scan(
+    paths: options.paths, enabledRules: options.rules, cacheURL: localCacheURL())
   for violation in violations {
     writeStandardOutputLine(violation.renderedLine)
   }

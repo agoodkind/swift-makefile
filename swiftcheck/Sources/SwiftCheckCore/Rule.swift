@@ -12,7 +12,7 @@ import SwiftSyntax
 
 // MARK: - Rule
 
-public enum Rule: String, CaseIterable, Sendable {
+public enum Rule: String, CaseIterable, Codable, Sendable {
   case bannedDirectOutput = "banned_direct_output"
   case fatalExit = "fatal_exit"
   case forceTry = "force_try"
@@ -77,7 +77,7 @@ public enum Rule: String, CaseIterable, Sendable {
 
 // MARK: - Violation
 
-public struct Violation: Comparable, Hashable, Sendable {
+public struct Violation: Comparable, Codable, Hashable, Sendable {
   public let path: String
   public let line: Int
   public let column: Int
@@ -118,16 +118,31 @@ public func availableRuleNames() -> [String] {
   Rule.allCases.map(\.rawValue)
 }
 
-public func scan(paths: [String], enabledRules: Set<Rule>) throws -> [Violation] {
+public func scan(
+  paths: [String], enabledRules: Set<Rule>, cacheURL: URL? = nil
+) throws -> [Violation] {
+  #if os(macOS)
+    let cache = cacheURL.flatMap { FileAnalysisCache(url: $0, rules: enabledRules) }
+  #endif
   let swiftFiles = collectSwiftFiles(paths: paths.isEmpty ? ["."] : paths)
   var violations = Set<Violation>()
 
   for path in swiftFiles {
-    for violation in try auditFile(path: path, enabledRules: enabledRules) {
-      violations.insert(violation)
+    let sourceText = try String(contentsOfFile: path, encoding: .utf8)
+    let analyze = {
+      auditFile(path: path, sourceText: sourceText, enabledRules: enabledRules)
     }
+    #if os(macOS)
+      let findings = cache?.findings(path: path, source: sourceText, analyze: analyze)
+      violations.formUnion(findings ?? analyze())
+    #else
+      violations.formUnion(analyze())
+    #endif
   }
 
+  #if os(macOS)
+    cache?.save()
+  #endif
   return violations.sorted()
 }
 
@@ -463,8 +478,7 @@ final class AuditVisitor: SyntaxVisitor {
   }
 }
 
-func auditFile(path: String, enabledRules: Set<Rule>) throws -> [Violation] {
-  let sourceText = try String(contentsOfFile: path, encoding: .utf8)
+func auditFile(path: String, sourceText: String, enabledRules: Set<Rule>) -> [Violation] {
   let tree = Parser.parse(source: sourceText)
   let converter = SourceLocationConverter(fileName: path, tree: tree)
   let visitor = AuditVisitor(
