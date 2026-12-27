@@ -177,6 +177,19 @@ public enum ReleasePackage {
     }
     try stageProduct(built: built, plan: plan)
     let stagedBinary = (plan.stageDir as NSString).appendingPathComponent(plan.stagedBinaryName)
+    if plan.builtProductName == "swift-mk" {
+      let analyzer = try buildAnalyzer()
+      let engine = URL(fileURLWithPath: stagedBinary)
+      try stageAnalyzer(from: analyzer, nextTo: engine)
+      if shouldSign {
+        try codesign(
+          signingEnginePath: plan.signingEnginePath,
+          arguments: [
+            "codesign-run", "--mode", "binary", "--identifier", "io.goodkind.swiftcheck-extra",
+            Swiftcheck.bundledAnalyzer(nextTo: engine).path,
+          ])
+      }
+    }
     if shouldSign {
       try codesign(
         signingEnginePath: plan.signingEnginePath,
@@ -257,6 +270,36 @@ public enum ReleasePackage {
       throw ReleasePackageError.builtBinaryMissing(built)
     }
     return built
+  }
+
+  private static func buildAnalyzer() throws -> URL {
+    let product = "swiftcheck-extra"
+    let built = SwiftPM.buildProduct(
+      .init(
+        packagePath: "swiftcheck",
+        configuration: .release,
+        product: product,
+        extraArguments: ["--arch", "arm64"]))
+    guard built.status == 0 else {
+      throw ReleasePackageError.commandFailed(product, built.status)
+    }
+    guard let executable = built.executablePath else {
+      throw ReleasePackageError.builtBinaryMissing(product)
+    }
+    return URL(fileURLWithPath: executable)
+  }
+
+  static func stageAnalyzer(from source: URL, nextTo engine: URL) throws {
+    let destination = Swiftcheck.bundledAnalyzer(nextTo: engine)
+    Output.debug("release-build: staging swiftcheck-extra at \(destination.path)")
+    let files = FileManager.default
+    try files.createDirectory(
+      at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.copyItem(at: source, to: destination)
+    let probe = Shell.run(destination.path, ["-flags"])
+    guard probe.status == 0 else {
+      throw ReleasePackageError.commandFailed(destination.path, probe.status)
+    }
   }
 
   private static func stageProduct(built: String, plan: ReleasePackagePlan) throws {

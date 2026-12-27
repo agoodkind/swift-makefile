@@ -118,10 +118,25 @@ public enum Swiftcheck {
     }
   }
 
-  /// The `SWIFTCHECK_EXTRA_BIN` override, or nil when unset or empty.
-  private static func configuredBin() -> String? {
-    let configured = Env.get("SWIFTCHECK_EXTRA_BIN")
-    return configured.isEmpty ? nil : configured
+  static func bundledAnalyzer(nextTo engine: URL) -> URL {
+    engine.deletingLastPathComponent()
+      .appendingPathComponent(LintResources.bundleName)
+      .appendingPathComponent("Contents/MacOS/\(toolName)")
+  }
+
+  static func configuredBin(
+    engine: URL? = Bundle.main.executableURL, configured: String = Env.get("SWIFTCHECK_EXTRA_BIN")
+  ) -> String? {
+    if !configured.isEmpty { return configured }
+    guard let engine else { return nil }
+    let bundled = bundledAnalyzer(nextTo: engine)
+    let files = FileManager.default
+    if files.fileExists(atPath: bundled.path) { return bundled.path }
+    // An incomplete release must fail before compiling any analyzer sources.
+    guard files.fileExists(atPath: engine.path + ".release-tag"),
+      !files.fileExists(atPath: engine.path + ".key")
+    else { return nil }
+    return bundled.path
   }
 
   static func outputNeedsBuild(output: String, repo: String) -> Bool {

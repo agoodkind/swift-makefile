@@ -127,6 +127,11 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
     #expect(launched.stdout == "version: \(releaseTag)\n")
     #expect(readMakeFile(directory, "swift-mk.release-tag") == "\(releaseTag)\n")
     #expect(readMakeFile(directory, "\(resourceBundleName)/\(resourceFileName)") != nil)
+    let engine = URL(fileURLWithPath: makePath(directory, "swift-mk"))
+    let analyzer = try #require(Swiftcheck.configuredBin(engine: engine, configured: ""))
+    let flags = await OffPoolWork.run { Shell.run(analyzer, ["-flags"]) }
+    #expect(flags.status == 0)
+    #expect(flags.stdout == "version: \(releaseTag)\n")
 
     let linkTarget = try FileManager.default.destinationOfSymbolicLink(
       atPath: makePath(directory, indexStoreLibraryName))
@@ -406,6 +411,8 @@ struct EngineDmgFixture {
     let engine = (source as NSString).appendingPathComponent("swift-mk")
     try fakeEngineScript.write(toFile: engine, atomically: true, encoding: .utf8)
     try manager.setAttributes([.posixPermissions: writableDirectoryMode], ofItemAtPath: engine)
+    let executable = URL(fileURLWithPath: engine)
+    try ReleasePackage.stageAnalyzer(from: executable, nextTo: executable)
     try "# swiftlint\n".write(
       toFile: (bundle as NSString).appendingPathComponent(resourceFileName),
       atomically: true,

@@ -51,7 +51,7 @@ public enum LintResources {
 
   private final class BundleFinder {}
 
-  private static let bundleName = "swift-makefile_SwiftMkCore.bundle"
+  static let bundleName = "swift-makefile_SwiftMkCore.bundle"
 
   /// The lookup returns nil when the resource bundle is missing.
   private static let resourceBundle: Bundle? = {

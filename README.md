@@ -40,7 +40,7 @@ Each release publishes signed, notarized dmg files for Apple Silicon (arm64):
 | Asset | Contents |
 |---|---|
 | `swift-mk-maint_darwin_arm64.dmg` | `swift-mk-maint` |
-| `swift-mk-engine_darwin_arm64.dmg` | `swift-mk` and the `*.bundle` folders containing its lint config files |
+| `swift-mk-engine_darwin_arm64.dmg` | `swift-mk`, `swiftcheck-extra` and the lint configuration files |
 
 `swift-mk` reads its lint config files from bundle folders next to the executable.
 
