@@ -126,7 +126,9 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
     }
     #expect(launched.stdout == "version: \(releaseTag)\n")
     #expect(readMakeFile(directory, "swift-mk.release-tag") == "\(releaseTag)\n")
-    #expect(readMakeFile(directory, "\(resourceBundleName)/\(resourceFileName)") != nil)
+    let bundle = try #require(
+      Bundle(url: URL(fileURLWithPath: makePath(directory, resourceBundleName))))
+    #expect(bundle.url(forResource: "swiftlint", withExtension: "yml") != nil)
     let engine = URL(fileURLWithPath: makePath(directory, "swift-mk"))
     let analyzer = try #require(Swiftcheck.configuredBin(engine: engine, configured: ""))
     let flags = await OffPoolWork.run { Shell.run(analyzer, ["-flags"]) }
