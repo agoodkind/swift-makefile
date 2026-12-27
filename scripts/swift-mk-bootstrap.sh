@@ -983,5 +983,7 @@ main() {
     return 0
 }
 
-reexec_from_temp_copy "$@"
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    reexec_from_temp_copy "$@"
+    main "$@"
+fi

@@ -14,6 +14,12 @@ import Foundation
 
 /// Runs `scripts/swift-mk-bootstrap.sh` for the fetch tests, off the cooperative pool.
 enum BootstrapHelperRunner {
+  enum Scenario: String, Sendable {
+    case lock
+    case progressing
+    case stalled
+  }
+
   /// What one helper run produced.
   struct Result {
     let stdout: String
@@ -36,10 +42,12 @@ enum BootstrapHelperRunner {
   ///
   /// The run waits for a subprocess, so it happens on a thread of its own rather than on
   /// the cooperative thread the test body occupies; see `OffPoolWork`.
-  static func run(directory: String, environment: [String: String]) async -> Result {
+  static func run(
+    directory: String, environment: [String: String], scenario: Scenario? = nil
+  ) async -> Result {
     let merged = mergedEnvironment(environment)
     return await OffPoolWork.run {
-      runBlocking(directory: directory, environment: merged)
+      runBlocking(directory: directory, environment: merged, scenario: scenario)
     }
   }
 
@@ -74,10 +82,18 @@ enum BootstrapHelperRunner {
 
   /// Spawn the helper and wait for it. Blocking, so only `run` calls it, and only from a
   /// thread that is not one of the cooperative pool's.
-  static func runBlocking(directory: String, environment: [String: String]) -> Result {
+  static func runBlocking(
+    directory: String, environment: [String: String], scenario: Scenario?
+  ) -> Result {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [repositoryRoot() + "/scripts/swift-mk-bootstrap.sh"]
+    let helper = repositoryRoot() + "/scripts/swift-mk-bootstrap.sh"
+    if let scenario {
+      let fixture = repositoryRoot() + "/Tests/SwiftMkCoreTests/Fixtures/bootstrap-scenarios.sh"
+      process.arguments = [fixture, helper, scenario.rawValue]
+    } else {
+      process.arguments = [helper]
+    }
     process.currentDirectoryURL = URL(fileURLWithPath: directory)
     process.environment = environment
     let outPipe = Pipe()

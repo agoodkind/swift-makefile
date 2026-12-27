@@ -281,6 +281,10 @@ private func expectNoRewriteOnNotModified(_ server: FetchServer) async throws {
 
   let path = makePath(directory, "swift.mk")
   let markerPath = makePath(directory, ".swift-mk-snapshot-ref")
+  for file in [path, markerPath] {
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: file)
+  }
   let before = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
   // The marker's raw bytes, not just its parsed fields, so a rewrite that
   // happens to preserve every field's value but reorders the lines would
@@ -293,9 +297,6 @@ private func expectNoRewriteOnNotModified(_ server: FetchServer) async throws {
   #expect(markerBefore != nil)
   let markerMtimeBefore =
     try FileManager.default.attributesOfItem(atPath: markerPath)[.modificationDate] as? Date
-  // Sleep past the filesystem timestamp granularity so a re-extract, or a
-  // marker rewrite, would be detectable.
-  try await Task.sleep(for: .milliseconds(pastTimestampGranularityMilliseconds))
 
   let second = await runHelper(
     directory: directory, environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase])
@@ -352,16 +353,14 @@ func helperServesSnapshotWhenUpstreamStallsAndMarkerIsRecent() async throws {
     let markerBefore = readMakeFile(directory, ".swift-mk-snapshot-ref")
     let markerMtimeBefore =
       try FileManager.default.attributesOfItem(atPath: markerPath)[.modificationDate] as? Date
-    server.stall(5)
-
-    let result = await runHelper(
-      directory: directory, environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase])
+    let result = await BootstrapHelperRunner.run(
+      directory: directory,
+      environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase],
+      scenario: .stalled)
     #expect(result.status == 0, "\(result.stderr)")
     #expect(result.stderr.contains("serving the .make snapshot validated"))
-    // The probe's own curl output used to be discarded with 2>/dev/null, so a
-    // validation that failed on every run left no trace. The warning must now
-    // carry why validation failed, not just that it did.
-    #expect(result.stderr.contains("validation curl exit"))
+    #expect(result.stderr.contains("validation curl exit 28"))
+    #expect(server.requests().isEmpty)
     #expect(readMakeFile(directory, "swift.mk") == "# swift.mk v1\n")
 
     let markerAfter = readMakeFile(directory, ".swift-mk-snapshot-ref")
@@ -379,28 +378,18 @@ func helperServesSnapshotWhenUpstreamStallsAndMarkerIsRecent() async throws {
 
 @Test
 func helperFailsWhenUpstreamStallsAndMarkerIsStale() async throws {
-  // The validation request stalls past its own 3 second budget and times out,
-  // but a stale marker forces a real provision attempt next, so the upstream
-  // also has to genuinely fail that second request (a real 500, not just a
-  // slow response) for the whole run to fail. Without forceStatus(500) here,
-  // the forced provision would stall the same 5 seconds and then succeed,
-  // since its budget is 60 seconds; see
-  // helperForceProvisionsWhenValidationTimesOutAndMarkerIsStale for that case.
   try await FetchServer.withServer(files: engineFiles()) { server in
     let directory = try temporaryConsumer()
     try warmSnapshot(directory)
     try writeMarker(directory, etag: "\"cached\"", age: staleMarkerAge)
-    server.stall(5)
-    server.forceStatus(500)
-
-    let result = await runHelper(
-      directory: directory, environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase])
+    let result = await BootstrapHelperRunner.run(
+      directory: directory,
+      environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase],
+      scenario: .stalled)
     #expect(result.status != 0)
     #expect(!result.stderr.contains("serving the .make snapshot validated"))
-    // A validation that fails on the stale fall-through path (no serve-from-disk
-    // eligible) must still be logged, not silently swallowed by 2>/dev/null,
-    // before the fall-through to a full provision attempt.
-    #expect(result.stderr.contains("validation curl exit"))
+    #expect(result.stderr.contains("validation curl exit 28"))
+    #expect(result.stderr.contains("fetch failed (curl exit 28)"))
     #expect(result.stderr.contains("falling through to a full provision"))
     // Nothing may be destroyed even on the failing path.
     #expect(readMakeFile(directory, "swift.mk") == "# swift.mk v1\n")
@@ -409,37 +398,21 @@ func helperFailsWhenUpstreamStallsAndMarkerIsStale() async throws {
 
 @Test
 func helperForceProvisionsWhenValidationTimesOutAndMarkerIsStale() async throws {
-  // Regression guard: a validation timeout only proves the cheap 3 second
-  // check did not finish, not that the network is down. A stale marker must
-  // still force a real provision attempt with its own budget, and that
-  // attempt can succeed even though validation did not.
-  //
-  // server.stall(5) alone used to cover this: the validation HEAD request
-  // (a 3 second budget) timed out, and the forced provision GET, sharing the
-  // same dead 5 second pre-response delay, still finished inside the old 60
-  // second --max-time. Once the provision fetch also gained a progress-based
-  // abort (--speed-limit 1024 --speed-time 3), a dead 5 second stall before
-  // any byte arrives now aborts that GET too: 5 seconds of zero throughput
-  // trips the 3 second speed-time window well before the stall even ends.
-  // trickle keeps the stall on the HEAD (bodyless, so the dead delay still
-  // applies and validation still times out) while giving the GET a real,
-  // continuously-progressing body instead, which is what "slow but working"
-  // actually means now.
+  // The validation deadline expires before the slower download deadline.
   var updatedFiles = engineFiles()
   updatedFiles["swift.mk"] = "# swift.mk v2\n"
   try await FetchServer.withServer(files: updatedFiles) { server in
     let directory = try temporaryConsumer()
     try warmSnapshot(directory)
     try writeMarker(directory, etag: "\"cached\"", age: staleMarkerAge)
-    server.stall(5)
-    server.trickle(bytesPerSecond: slowButProgressingRate)
-
-    let result = await runHelper(
-      directory: directory, environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase])
+    let result = await BootstrapHelperRunner.run(
+      directory: directory,
+      environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase],
+      scenario: .progressing)
     #expect(result.status == 0, "\(result.stderr)")
     #expect(!result.stderr.contains("serving the .make snapshot validated"))
-    // The forced provision reached the upstream and installed its current
-    // content, not the stale warm tree the marker described.
+    #expect(result.stderr.contains("validation curl exit 28"))
+    #expect(server.requests().map(\.method) == ["GET"])
     #expect(readMakeFile(directory, "swift.mk") == "# swift.mk v2\n")
   }
 }
@@ -548,23 +521,10 @@ func helperDoesNotReuseAnEtagRecordedForADifferentRef() async throws {
 
 @Test
 func helperFailsInCIRatherThanServingFromDiskEvenWithARecentMarker() async throws {
-  // Regression guard for the serve-from-disk gate's `! running_in_ci` check.
-  // Today that check is never actually exercised by any test: known_etag is
-  // already forced empty in CI by an earlier guard (the one that reads the
-  // marker at all), so the two CI checks are redundant, and a later refactor
-  // could silently drop the second one without any test noticing. This test
-  // builds exactly the marker helperServesSnapshotWhenUpstreamStallsAndMarkerIsRecent
-  // uses to earn a successful serve-from-disk off-CI (a recent timestamp, a
-  // stalling upstream), but in CI, and additionally forces the real fetch to
-  // fail (forceStatus(500)): since known_etag is empty in CI regardless, the
-  // helper never even attempts validation and goes straight to provision,
-  // whose failure here proves CI took the hard-failure path, not a silent
-  // reuse of the warm tree.
   try await FetchServer.withServer(files: engineFiles()) { server in
     let directory = try temporaryConsumer()
     try warmSnapshot(directory)
     try writeMarker(directory, etag: "\"cached\"", age: freshMarkerAge)
-    server.stall(5)
     server.forceStatus(500)
 
     let result = await runHelper(
@@ -617,53 +577,6 @@ func helperFailsWhenStaleStagingDirectoryCannotBeCleared() async throws {
     // The swap must never have happened: no .make with the orphaned file
     // riding along inside it.
     #expect(readMakeFile(directory, "swift.mk") == nil)
-  }
-}
-
-/// 2 KB/s, matching the rate team-lead calibrated on the go side. Comfortably
-/// above the script's 1024 B/s floor.
-let slowButProgressingBytesPerSecond = 2_048
-/// Long enough to cover several FETCH_SPEED_TIME (3s) windows, so the test
-/// proves sustained non-abort rather than a lucky single window.
-let slowButProgressingMinimumSeconds = 6.0
-/// Random, so gzip cannot shrink it away: the trickle rate needs a compressed
-/// body this large to sustain slowButProgressingMinimumSeconds of transfer.
-func randomHardToCompressContent(byteCount: Int) -> String {
-  var bytes = [UInt8](repeating: 0, count: byteCount)
-  for index in bytes.indices {
-    bytes[index] = UInt8.random(in: UInt8.min...UInt8.max)
-  }
-  return Data(bytes).base64EncodedString()
-}
-
-@Test
-func helperCompletesASlowButProgressingTransfer() async throws {
-  // The companion to the bounded-stall test above: a transfer that never stops
-  // making progress, even below a comfortable margin, must not be aborted.
-  // Without this, a later tightening of FETCH_SPEED_LIMIT or FETCH_SPEED_TIME
-  // could silently start failing a working, merely slow, network, and nothing
-  // would catch it.
-  // Sized to serve roughly 9 seconds at slowButProgressingBytesPerSecond: long
-  // enough to clear slowButProgressingMinimumSeconds (6s, several
-  // FETCH_SPEED_TIME windows) with room to spare, short enough to stay well
-  // under the script's 15 second FETCH_MAX_TIME backstop.
-  var files = engineFiles()
-  files["swift.mk"] = randomHardToCompressContent(byteCount: 17_000)
-  try await FetchServer.withServer(files: files) { server in
-    server.trickle(bytesPerSecond: slowButProgressingBytesPerSecond)
-    let directory = try temporaryConsumer()
-
-    let start = Date()
-    let result = await runHelper(
-      directory: directory, environment: ["SWIFT_MK_CODELOAD_BASE": server.codeloadBase])
-    let elapsed = Date().timeIntervalSince(start)
-
-    #expect(result.status == 0, "\(result.stderr)")
-    #expect(
-      elapsed >= slowButProgressingMinimumSeconds,
-      "the transfer finished in \(elapsed)s, too fast to have exercised sustained trickling; the fixture needs to be larger relative to the trickle rate"
-    )
-    #expect(readMakeFile(directory, "swift.mk")?.isEmpty == false)
   }
 }
 

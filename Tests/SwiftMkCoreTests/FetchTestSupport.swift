@@ -95,10 +95,6 @@ let unreadableFileMode = 0o000
 /// A marker line is `key=value`, so a usable split yields exactly two parts.
 let markerKeyValuePartCount = 2
 
-/// Above the helper's own 1024 B/s floor, so the transfer keeps making visible
-/// progress and the progress-based abort correctly leaves it alone.
-let slowButProgressingRate = 2_048
-
 /// A marker just written, which the helper reads as current.
 let freshMarkerAge = 0
 /// A marker old enough to be worth validating, young enough to still serve from disk.

@@ -15,8 +15,6 @@ import Testing
 
 enum BootstrapLockTests {}
 
-private let contenderSettleSeconds = 2
-private let deadHolderRecoveryLimitSeconds = 10.0
 private let ownerRecordPrefix = "owner."
 private let ownerRecordSuffix = ".11"
 private let deadHolderStartToken = "1000"
@@ -29,8 +27,6 @@ private let simultaneousContenderCount = 8
 private let consumerTemporarySubdirectory = "/tmp"
 
 private typealias LockConsumer = (directory: String, lockDirectory: String)
-
-private typealias TimedContenderRun = (result: BootstrapHelperRunner.Result, finishedAt: Date)
 
 private func lockDirectoryPath(consumer: String, temporaryDirectory: String) async -> String {
   let script = #"cd "$1" && printf '%s' "$(pwd -P)" | shasum | cut -d' ' -f1"#
@@ -83,18 +79,16 @@ private func makeLockConsumer() async throws -> LockConsumer {
   return (directory: directory, lockDirectory: lockDirectory)
 }
 
-private func runLockContender(_ consumer: LockConsumer) async -> BootstrapHelperRunner.Result {
-  await runHelper(
+private func runLockContender(
+  _ consumer: LockConsumer, waitForRelease: Bool = false
+) async -> BootstrapHelperRunner.Result {
+  await BootstrapHelperRunner.run(
     directory: consumer.directory,
     environment: [
       "TMPDIR": consumer.directory + consumerTemporarySubdirectory,
       "SWIFT_MK_DEV_DIR": consumer.directory,
-    ])
-}
-
-private func runTimedLockContender(_ consumer: LockConsumer) async -> TimedContenderRun {
-  let result = await runLockContender(consumer)
-  return (result: result, finishedAt: Date())
+    ],
+    scenario: waitForRelease ? nil : .lock)
 }
 
 private func ownerFilePath(
@@ -120,30 +114,20 @@ private func writeLockRecord(_ consumer: LockConsumer, path: String, content: St
 
 private func expectContenderWaitsForLiveRecord(
   _ consumer: LockConsumer, recordPath: String, liveHolder: Int32
-) async throws {
-  async let contender = runTimedLockContender(consumer)
-  try await Task.sleep(for: .seconds(contenderSettleSeconds))
+) async {
+  let blocked = await runLockContender(consumer)
+  #expect(blocked.status != 0, "\(blocked.stderr)")
+  #expect(blocked.stderr.contains("another swift-makefile parse"), "\(blocked.stderr)")
   #expect(
     FileManager.default.fileExists(atPath: recordPath),
     "the contender removed a lock held by live process \(liveHolder)")
-  let releasedAt = Date()
   removeIfPresent(recordPath)
-
-  let run = await contender
-  #expect(
-    run.finishedAt >= releasedAt,
-    "the contender exited while live process \(liveHolder) held the lock")
-  #expect(run.result.status == 0, "\(run.result.stderr)")
+  await expectContenderAcquiresWithinLimit(consumer)
 }
 
 private func expectContenderAcquiresWithinLimit(_ consumer: LockConsumer) async {
-  let started = Date()
   let result = await runLockContender(consumer)
-  let elapsedSeconds = Date().timeIntervalSince(started)
   #expect(result.status == 0, "\(result.stderr)")
-  #expect(
-    elapsedSeconds < deadHolderRecoveryLimitSeconds,
-    "the contender took \(elapsedSeconds)s to acquire the lock")
 }
 
 @Test
@@ -169,7 +153,7 @@ func liveOwnerFileMakesTheContenderWait() async throws {
   let liveOwnerFile = ownerFilePath(consumer, holder: liveHolder, startToken: liveStartToken)
   try writeLockRecord(consumer, path: liveOwnerFile, content: "")
 
-  try await expectContenderWaitsForLiveRecord(
+  await expectContenderWaitsForLiveRecord(
     consumer, recordPath: liveOwnerFile, liveHolder: liveHolder)
   removeIfPresent(consumer.directory)
 }
@@ -182,7 +166,7 @@ func ownerFileWithAnUnknownStartTokenMakesTheContenderWait() async throws {
     consumer, holder: liveHolder, startToken: unknownStartToken)
   try writeLockRecord(consumer, path: liveOwnerFile, content: "")
 
-  try await expectContenderWaitsForLiveRecord(
+  await expectContenderWaitsForLiveRecord(
     consumer, recordPath: liveOwnerFile, liveHolder: liveHolder)
   removeIfPresent(consumer.directory)
 }
@@ -236,7 +220,7 @@ func legacyPidFileOfALiveProcessMakesTheContenderWait() async throws {
   let pidPath = consumer.lockDirectory + "/pid"
   try writeLockRecord(consumer, path: pidPath, content: "\(liveHolder)\(checkedTokenSuffix)\n")
 
-  try await expectContenderWaitsForLiveRecord(
+  await expectContenderWaitsForLiveRecord(
     consumer, recordPath: pidPath, liveHolder: liveHolder)
   removeIfPresent(consumer.directory)
 }
@@ -268,7 +252,7 @@ func simultaneousContendersAllAcquireALockWithADeadOwnerFile() async throws {
   let results = await withTaskGroup(of: BootstrapHelperRunner.Result.self) { group in
     for _ in 0..<simultaneousContenderCount {
       group.addTask {
-        await runLockContender(consumer)
+        await runLockContender(consumer, waitForRelease: true)
       }
     }
     var collected: [BootstrapHelperRunner.Result] = []

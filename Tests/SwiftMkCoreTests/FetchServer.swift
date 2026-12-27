@@ -46,12 +46,6 @@ struct FetchRecord: Sendable {
   let bytes: Int
 }
 
-/// Chunks per second the trickle path emits, and the matching gap between them.
-/// Ten a second is fine-grained enough that curl sees steady progress well inside
-/// its own speed-time window, which is the property the slow-transfer test needs.
-private let trickleChunksPerSecond = 10
-private let trickleChunkIntervalMilliseconds: Int64 = 100
-
 /// The server binds loopback on an ephemeral port, so nothing it serves is reachable
 /// off the machine and concurrent tests never contend for a fixed port.
 private let loopbackHost = "127.0.0.1"
@@ -74,10 +68,8 @@ struct FetchRoute: Sendable {
 struct FetchStateSnapshot: Sendable {
   let tarball: [UInt8]
   let etag: String
-  let stall: Double
   let forcedStatus: Int?
   let etagEnabled: Bool
-  let trickleBytesPerSecond: Int?
   let routes: [String: FetchRoute]
 }
 
@@ -89,11 +81,9 @@ final class FetchState: @unchecked Sendable {
   private let lock = NSLock()
   private var tarball: [UInt8] = []
   private var etagValue = ""
-  private var stallSeconds: Double = 0
   private var records: [FetchRecord] = []
   private var forcedStatus: Int?
   private var etagEnabled = true
-  private var trickleBytesPerSecond: Int?
   private var routes: [String: FetchRoute] = [:]
 
   /// The lock serializes route updates with event-loop snapshots.
@@ -115,12 +105,6 @@ final class FetchState: @unchecked Sendable {
     etagValue = "\"" + fingerprint + "\""
   }
 
-  func stall(_ seconds: Double) {
-    lock.lock()
-    defer { lock.unlock() }
-    stallSeconds = seconds
-  }
-
   func setForcedStatus(_ status: Int?) {
     lock.lock()
     defer { lock.unlock() }
@@ -133,22 +117,14 @@ final class FetchState: @unchecked Sendable {
     etagEnabled = enabled
   }
 
-  func setTrickle(_ bytesPerSecond: Int?) {
-    lock.lock()
-    defer { lock.unlock() }
-    trickleBytesPerSecond = bytesPerSecond
-  }
-
   func snapshot() -> FetchStateSnapshot {
     lock.lock()
     defer { lock.unlock() }
     return FetchStateSnapshot(
       tarball: tarball,
       etag: etagValue,
-      stall: stallSeconds,
       forcedStatus: forcedStatus,
       etagEnabled: etagEnabled,
-      trickleBytesPerSecond: trickleBytesPerSecond,
       routes: routes
     )
   }
@@ -245,12 +221,6 @@ final class FetchServer: @unchecked Sendable {
     state.setArchive(archive, fingerprint: TarballBuilder.fingerprint(files))
   }
 
-  /// Make every later request sleep before responding, so a test can drive the
-  /// helper's validation timeout.
-  func stall(_ seconds: Double) {
-    state.stall(seconds)
-  }
-
   /// Force every later response to the given status (for example 404 or 500)
   /// with an empty body, bypassing the normal ETag-based 200/304 choice. Pass
   /// nil to restore normal behavior. Lets a test drive the helper's handling
@@ -263,20 +233,6 @@ final class FetchServer: @unchecked Sendable {
   /// drive the path where no conditional validation is possible.
   func setETagEnabled(_ enabled: Bool) {
     state.setETagEnabled(enabled)
-  }
-
-  /// Pace every later body-carrying response at bytesPerSecond, delivered in small
-  /// chunks via the event loop's own scheduler rather than a dead pre-response
-  /// delay, so a test can drive a transfer that is slow but genuinely progressing.
-  /// Distinct from `stall`, which delays the whole response including one with no
-  /// body at all (a HEAD, a 304, a forced status): a trickle rate silences that
-  /// dead delay for exactly the responses it applies to (a real body), since a
-  /// request that will carry a body needs to start delivering it immediately to
-  /// avoid tripping a speed-limit-style abort, while a bodyless response still
-  /// experiences `stall` untouched, simulating a lightweight check upstream has
-  /// not answered at all. Pass nil to restore instant delivery.
-  func trickle(bytesPerSecond: Int?) {
-    state.setTrickle(bytesPerSecond)
   }
 
   func requests() -> [FetchRecord] {
@@ -374,20 +330,6 @@ private final class FetchHandler: ChannelInboundHandler, @unchecked Sendable {
       contentLength: contentBytes.count
     )
 
-    if let bytesPerSecond = current.trickleBytesPerSecond, !transmittedBytes.isEmpty {
-      sendTrickled(
-        head: head,
-        bytes: transmittedBytes,
-        bytesPerSecond: bytesPerSecond,
-        context: context
-      )
-      return
-    }
-
-    if current.stall > 0 {
-      Thread.sleep(forTimeInterval: current.stall)
-    }
-
     context.write(wrapOutboundOut(.head(head)), promise: nil)
     if !transmittedBytes.isEmpty {
       var buffer = context.channel.allocator.buffer(capacity: transmittedBytes.count)
@@ -447,60 +389,6 @@ private final class FetchHandler: ChannelInboundHandler, @unchecked Sendable {
     )
   }
 
-  /// Delivers `bytes` as small chunks paced at bytesPerSecond, ten chunks per
-  /// second, via the event loop's own `scheduleTask` rather than Thread.sleep, so
-  /// pacing a slow transfer never blocks the single-threaded event loop the way
-  /// `stall`'s sleep does. The head is flushed immediately, so the first byte of
-  /// progress is visible right away, exactly the property that distinguishes a
-  /// slow-but-progressing transfer from a dead stall.
-  private func sendTrickled(
-    head: HTTPResponseHead,
-    bytes: [UInt8],
-    bytesPerSecond: Int,
-    context: ChannelHandlerContext
-  ) {
-    context.writeAndFlush(wrapOutboundOut(.head(head)), promise: nil)
-    writeNextTrickleChunk(
-      bytes: bytes,
-      offset: 0,
-      bytesPerSecond: bytesPerSecond,
-      status: head.status,
-      context: context
-    )
-  }
-
-  private func writeNextTrickleChunk(
-    bytes: [UInt8],
-    offset: Int,
-    bytesPerSecond: Int,
-    status: HTTPResponseStatus,
-    context: ChannelHandlerContext
-  ) {
-    if offset >= bytes.count {
-      context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
-      recordRequest(status: status, bytes: bytes.count)
-      return
-    }
-    let chunkSize = max(1, bytesPerSecond / trickleChunksPerSecond)
-    let end = min(offset + chunkSize, bytes.count)
-    var buffer = context.channel.allocator.buffer(capacity: end - offset)
-    buffer.writeBytes(bytes[offset..<end])
-    context.writeAndFlush(wrapOutboundOut(.body(.byteBuffer(buffer))), promise: nil)
-    // ChannelHandlerContext is not Sendable, but this closure only ever runs on
-    // the same event loop that scheduled it, the same guarantee that already
-    // makes FetchHandler itself @unchecked Sendable; nonisolated(unsafe) states
-    // that explicitly instead of leaving a real capture warning unaddressed.
-    nonisolated(unsafe) let scheduledContext = context
-    context.eventLoop.scheduleTask(in: .milliseconds(trickleChunkIntervalMilliseconds)) {
-      self.writeNextTrickleChunk(
-        bytes: bytes,
-        offset: end,
-        bytesPerSecond: bytesPerSecond,
-        status: status,
-        context: scheduledContext
-      )
-    }
-  }
 }
 
 // MARK: - TarballBuilder
