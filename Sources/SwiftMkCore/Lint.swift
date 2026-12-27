@@ -296,8 +296,6 @@ public enum Lint {
 
   @discardableResult
   public static func runDeadcode(context: PathContext) -> Bool {
-    // The guarded toolchain requires GateProof for the Xcode coverage build.
-    GateProof.mark(context: context)
     Capture.ensureMakeDir()
     Output.debug("lint-deadcode: running gate")
     let raw = ".make/periphery.raw.out"

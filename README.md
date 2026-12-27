@@ -9,7 +9,7 @@ Provided AS IS under the MIT License with no warranty. See [LICENSE](LICENSE).
 Each subsystem has a present-tense overview under `docs/<area>/overview.md` that links to the source and test holding each detail, so the docs track the code.
 
 - [Build](docs/build/overview.md) covers the two chokepoints, the CLI-not-library rationale, the per-worktree build lock, the consumer toolchain contract, and the routing enforcement.
-- [Build gate](docs/gate/overview.md) covers the gate proof, the in-process receipt, and the direct-toolchain audit.
+- [Build gate](docs/gate/overview.md) covers local build checks, the in-process receipt, and the direct-toolchain audit.
 - [Dead-code gate](docs/deadcode/overview.md) covers the two scans, the engine-derived coverage build and its owned settings, the shared prebuild seam, the index-completeness check, and the coverage-completeness check.
 - [Signing](docs/signing/overview.md) covers the single-source-of-truth xcconfig override, inferred style, and post-build signing and notarization.
 - [Caching](docs/caching/overview.md) covers the engine-owned cache plan and the compile-cache stores.
@@ -40,7 +40,7 @@ Each release publishes signed, notarized dmg files for Apple Silicon (arm64):
 | Asset | Contents |
 |---|---|
 | `swift-mk-maint_darwin_arm64.dmg` | `swift-mk-maint` |
-| `swift-mk-engine_darwin_arm64.dmg` | `swift-mk` and the `*.bundle` folders containing its lint config files |
+| `swift-mk-engine_darwin_arm64.dmg` | `swift-mk`, `swiftcheck-extra` and the lint configuration files |
 
 `swift-mk` reads its lint config files from bundle folders next to the executable.
 

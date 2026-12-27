@@ -125,9 +125,7 @@ $(SWIFT_MK_FRESH_KEY_FILE): swift-mk-fresh-key
 # Split so a CI job can run each stage as its own step with its own named check.
 verify: verify-build verify-test verify-quality
 
-# The build enters through `swift-mk build`, which marks GateProof first. The
-# source-quality gates belong to verify-quality, so this build subprocess skips
-# inline gates and does not run the compile-based dead-code gate.
+# verify-quality runs the source checks separately.
 verify-build: swift-mk-bin
 	@set -eu; \
 		verify_build_cmd="$${SWIFT_VERIFY_BUILD_CMD:-$${SWIFT_BUILD_CMD:-}}"; \

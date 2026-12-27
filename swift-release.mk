@@ -70,17 +70,7 @@ release-build:
 		exit 1; \
 	fi
 	@mkdir -p "$(SWIFT_MK_DIST_DIR)"
-	@# Run the release command through `swift-mk build` rather than a bare eval,
-	@# the same shape the `verify` target uses: the entry marks GateProof, so a
-	@# consumer build tool that links SwiftMkCore sees a live gate ancestor and
-	@# compiles under that proof instead of re-running the decoupled hard gate on
-	@# a runner that installs no lint tooling (_release.yml sets
-	@# install-lint-tools=false because a release build never lints). The entry
-	@# also brings the signing preflight, the build lock, and the cache
-	@# environment. SWIFT_MK_SKIP_INLINE_GATES keeps this a pure compile, because
-	@# the source-quality gates for a release commit are owned by the CI Verify
-	@# job that already ran on it; compile authorization is unaffected, since it
-	@# comes from the GateProof mark, not from the inline gates.
+	@# CI verifies the release commit separately. Keep the build lock and cache settings.
 	@# The release command travels as an argument, not through SWIFT_BUILD_CMD. swift.mk
 	@# exports that variable and defines it with `?=`, so an inherited value wins over the
 	@# default: a release command that recurses into make had the nested make read the

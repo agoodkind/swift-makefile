@@ -13,24 +13,8 @@ import Testing
 
 // MARK: - DeadcodeCoverageTests
 
-/// The dead-code coverage guardrails: the make-path compile surfaces refuse
-/// without a gate, and the Xcode scan builds coverage options from the same
-/// environment variables the make coverage command used.
 @Suite(.serialized)
 enum DeadcodeCoverageTests {
-  @Test
-  static func compileSurfacesRefuseWithoutAGate() throws {
-    try withUngatedDirectory { root in
-      let request = Toolchain.Request(
-        generator: .tuist, scheme: "App", configuration: "Debug", workspace: "App.xcworkspace")
-      #expect(Toolchain.buildForTesting(request) == GateProof.refusedExitStatus)
-      #expect(Toolchain.analyze(request) == GateProof.refusedExitStatus)
-      #expect(
-        Toolchain.buildWritingLog(request, logPath: root + "/build.log")
-          == GateProof.refusedExitStatus)
-    }
-  }
-
   @Test
   static func coverageBuildOptionsReadXcodeCoverageEnvironment() throws {
     try withUngatedDirectory { root in
@@ -128,9 +112,6 @@ enum DeadcodeCoverageTests {
 
   // MARK: helpers
 
-  /// Run `body` in a temp directory marked as the swift-mk root, so a compile
-  /// surface that consults `GateProof` finds no stamp and refuses regardless of
-  /// whether a real `make` is an ancestor of the test process.
   private static func withUngatedDirectory(_ body: (String) throws -> Void) throws {
     try TestGlobalLock.withLock {
       try withUngatedDirectoryLocked(body)

@@ -132,10 +132,6 @@ extension Lint {
 
   @discardableResult
   public static func runTest(context _: PathContext) -> Bool {
-    // Mark the gated invocation so the test compile (and any `toolchain build`
-    // it runs) carries the gate proof. `make test` does not route through
-    // `build`, so it marks here.
-    GateProof.mark()
     guard ensureGenerated() else {
       Output.emitStandardError("test: SWIFT_GENERATE_CMD failed; not compiling\n")
       return false
@@ -226,7 +222,6 @@ extension Lint {
   /// without collapsing the visible gate list back into one combined job.
   @discardableResult
   public static func runQualityGuard(context: PathContext) -> Bool {
-    GateProof.mark(context: context)
     guard SigningBuildConfig.checkSigningPreflight() else {
       Output.log("\n1 check failed: preflight")
       return false

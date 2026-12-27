@@ -10,18 +10,7 @@ import Foundation
 
 // MARK: - GateReceipt
 
-/// Proof that the hard build gate passed, required to drive the in-process product
-/// compile.
-///
-/// The make path proves a gated compile through `GateProof`, a live `make`/`swift-mk`
-/// ancestor a dev tool cannot fabricate. A decoupled dev tool that links
-/// `SwiftMkCore` and never runs `make` has no such ancestor, so it needs a different
-/// proof. A `GateReceipt` is that proof: its initializer is non-public, so a consumer
-/// in another module cannot construct one, and `GatedBuild.run` mints exactly one
-/// only after `Lint.runHardBuildCheck` passes. `Toolchain.build(_:receipt:)` requires
-/// it, so an environment variable or a stamp file cannot forge an authorized compile
-/// the way a `GateProof` flag could, since the receipt is a Swift value, not data the
-/// API reads.
+/// `GatedBuild.run` supplies this value to the compile closure after lint passes.
 public struct GateReceipt: Sendable {
   // The synthesized `init()` of this public struct is internal, so a consumer in
   // another module cannot mint a receipt. In production `GatedBuild.run` is the sole
@@ -125,13 +114,6 @@ public enum GatedBuild {
       return Toolchain.gateFailureStatus
     }
     // (3) The fixed hard gate. (4) On failure, skip the compile and stop nonzero.
-    //
-    // Unconditional on purpose, including on CI. A caller that owns gating elsewhere
-    // (the release job, whose CI already gated the same commit in its own job) routes
-    // through `swift-mk build`, whose `GateProof` mark authorizes the compile through
-    // live process ancestry. An environment-read skip here would let any caller mint
-    // a receipt by setting values, which is exactly what the receipt exists to
-    // prevent.
     guard Lint.runHardBuildCheck(context: request.context, hooks: request.hooks) else {
       return Toolchain.gateFailureStatus
     }

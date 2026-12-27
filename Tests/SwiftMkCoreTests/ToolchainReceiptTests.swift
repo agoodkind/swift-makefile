@@ -13,16 +13,10 @@ import Testing
 
 // MARK: - ToolchainReceiptTests
 
-/// The receipt-authorized compile overload skips the make-anchored `GateProof`
-/// and still rejects forbidden signing settings.
 enum ToolchainReceiptTests {}
 
 @Test
-func toolchainBuildWithReceiptSkipsGateProofAndStillRejectsSigning() {
-  // The receipt overload is the in-process product path: it skips the make-anchored
-  // GateProof check, so even with no gate ancestor it reaches the signing rejection
-  // (64) rather than the gate-proof refusal (70). The receipt's presence is the
-  // proof; here a test mints one through the module-internal initializer.
+func toolchainBuildWithReceiptRejectsSigningOverrides() {
   let request = Toolchain.Request(
     generator: .tuist,
     scheme: "App",

@@ -42,11 +42,6 @@ enum SnapshotClearEngineTests {
     let devLink = makeDir.appendingPathComponent("dev/swift-makefile")
     let marker = makeDir.appendingPathComponent(".swift-mk-snapshot-ref")
     let snapshotLog = makeDir.appendingPathComponent("swift-mk-snapshot.log")
-    // The gate proof authorizes every compile in the build that is running, and a
-    // re-extract can happen mid-build when a consumer's generate step recurses into
-    // make. Clearing it sent later compiles down the decoupled path, where a release
-    // runner has no lint tools and the hard gate failed on missing binaries.
-    let gateStamp = makeDir.appendingPathComponent(".gate/stamp")
     // The signing preflight writes this before the build and names it in
     // XCODE_XCCONFIG_FILE for the build's whole life. Losing it mid-build makes
     // xcodebuild report that the file cannot be opened and that every target needs a
@@ -55,7 +50,7 @@ enum SnapshotClearEngineTests {
     let signingConfig = makeDir.appendingPathComponent(SigningBuildConfig.fileName)
     let engineFiles = [orphanSource, enginePackage, engineModule]
     let generatedFiles = [
-      buildLock, logsEntry, binary, binaryKey, devLink, marker, snapshotLog, gateStamp,
+      buildLock, logsEntry, binary, binaryKey, devLink, marker, snapshotLog,
       signingConfig,
     ]
 
@@ -93,9 +88,7 @@ enum SnapshotClearEngineTests {
   /// The bootstrap swaps `.make` wholesale rather than clearing selectively: it stages
   /// a new tree, copies in only the names its preserve list enumerates, then moves the
   /// old directory away and deletes it. So the two lists must name the same runtime
-  /// state, or a file survives one path and is destroyed by the other. That drift is
-  /// what let a cold re-extract inside a consumer's nested `make generate` delete the
-  /// gate stamp after the clear path had already been taught to keep it.
+  /// state, or a file survives one path and the other deletes it.
   @Test
   static func bootstrapPreservesEverythingTheClearPathPreserves() throws {
     let root = SnapshotClearEngineTests.repoRoot()
@@ -113,7 +106,6 @@ enum SnapshotClearEngineTests {
       .map { $0.prefix { !$0.isWhitespace && $0 != "\\" } }
       .map(String.init)
       .filter { !$0.isEmpty }
-    #expect(spared.contains(".gate"), "the clear path no longer spares .gate")
     #expect(
       spared.contains(SigningBuildConfig.fileName),
       "the clear path no longer spares \(SigningBuildConfig.fileName)")

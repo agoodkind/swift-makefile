@@ -70,7 +70,7 @@ public enum Swiftcheck {
       entries.append("\(relative)\u{0}\(size)\u{0}\(mtime)")
     }
     entries.sort()
-    return GateProof.fnv1aHex(entries.joined(separator: "\n"))
+    return SourceDigest.fnv1aHex(entries.joined(separator: "\n"))
   }
 
   /// Repo-relative SwiftPM inputs that affect the `swiftcheck-extra` product.
@@ -118,10 +118,25 @@ public enum Swiftcheck {
     }
   }
 
-  /// The `SWIFTCHECK_EXTRA_BIN` override, or nil when unset or empty.
-  private static func configuredBin() -> String? {
-    let configured = Env.get("SWIFTCHECK_EXTRA_BIN")
-    return configured.isEmpty ? nil : configured
+  static func bundledAnalyzer(nextTo engine: URL) -> URL {
+    engine.deletingLastPathComponent()
+      .appendingPathComponent(LintResources.bundleName)
+      .appendingPathComponent("Contents/MacOS/\(toolName)")
+  }
+
+  static func configuredBin(
+    engine: URL? = Bundle.main.executableURL, configured: String = Env.get("SWIFTCHECK_EXTRA_BIN")
+  ) -> String? {
+    if !configured.isEmpty { return configured }
+    guard let engine else { return nil }
+    let bundled = bundledAnalyzer(nextTo: engine)
+    let files = FileManager.default
+    if files.fileExists(atPath: bundled.path) { return bundled.path }
+    // An incomplete release must fail before compiling any analyzer sources.
+    guard files.fileExists(atPath: engine.path + ".release-tag"),
+      !files.fileExists(atPath: engine.path + ".key")
+    else { return nil }
+    return bundled.path
   }
 
   static func outputNeedsBuild(output: String, repo: String) -> Bool {
@@ -323,10 +338,9 @@ extension Swiftcheck {
       )
     } catch {
       Output.error("swiftcheck-extra: could not create output directory: \(error)")
+      return false
     }
-    // Build the analyzer through the engine SwiftPM chokepoint (lock, no gate: this
-    // builds swift-mk's own tool while the gate runs), so no raw `swift` lives here.
-    let result = SwiftPM.buildProductInternal(
+    let result = SwiftPM.buildProduct(
       SwiftPM.Request(packagePath: repo, configuration: .release, product: product))
     if result.status != 0 {
       Output.error(

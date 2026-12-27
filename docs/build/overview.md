@@ -24,7 +24,7 @@ Each chokepoint applies the shared compile-cache flags, so a consumer sets nothi
 
 `make verify` runs `SWIFT_VERIFY_BUILD_CMD` and `SWIFT_VERIFY_TEST_CMD` when configured, and falls back to the consumer's normal `SWIFT_BUILD_CMD` and `SWIFT_TEST_CMD` when either verify command is empty. It generates the project before building, runs the build through `swift-mk build`, runs the source-quality lint chain without dead-code analysis, and audits dependency lockfiles for known vulnerabilities.
 
-This repository configures each package's verify commands to build the product and test targets together in one release `swift build --build-tests`, then run `swift test --skip-build` against that build tree. The build keeps the gate proof and per-worktree lock while avoiding a second compile.
+This repository configures each package's verify commands to build the product and test targets together in one release `swift build --build-tests`, then run `swift test --skip-build` against that build tree. The build keeps the per-worktree lock while avoiding a second compile.
 
 ## Consumer contract
 

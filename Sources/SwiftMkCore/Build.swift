@@ -60,11 +60,6 @@ public enum Build {
   /// A stickies release recursed 256 levels deep that way and died when the runner ran
   /// out of processes.
   public static func gateAndBuild(command: String? = nil) -> Int32 {
-    // Mark this gated invocation before any compile so the configured build
-    // command, and any `toolchain build` it calls, carry the gate proof. On CI
-    // the inline gates skip, but the proof must still be set so the downstream
-    // compile is not refused.
-    GateProof.mark()
     guard SigningBuildConfig.checkSigningPreflight() else {
       return missingBuildCommandStatus
     }
@@ -106,16 +101,8 @@ public enum Build {
     return Env.get("SWIFT_BUILD_CMD")
   }
 
-  /// Run a compile command under the gate proof: refuse loud when this process is
-  /// not inside a swift-mk gated invocation, else run the command with its output
-  /// forwarded. This is the single engine compile entry a Swift dev tool calls
-  /// instead of a raw `swift build`, so a SwiftPM product (which the xcodebuild
-  /// `Toolchain` chokepoint does not cover) has no ungated leaf to invoke
-  /// directly. `entry` names the dev-tool subcommand for the refusal message.
-  public static func gatedCompile(_ command: String, entry: String) -> Int32 {
-    if let refusal = GateProof.refusal(entry: entry) {
-      return refusal
-    }
+  /// Run a dev tool's compile command with the shared cache and build lock.
+  public static func gatedCompile(_ command: String, entry _: String) -> Int32 {
     let cacheEnvironment = BuildCache.environment() ?? [:]
     let cached = withSwiftPMCompileCache(command)
     return BuildLock.withLock {
