@@ -11,6 +11,24 @@ import Foundation
 // MARK: - SwiftlintCapture
 
 enum SwiftlintCapture {
+  /// Only the shared configuration enables every default complexity rule in the full scan.
+  final class Batch {
+    var complexity: [Finding]?
+
+    func record(_ findings: [Finding], status: Int32) {
+      complexity = nil
+      let config = Env.get("SWIFT_MK_SWIFTLINT_CONFIG", ".make/swiftlint.yml")
+      guard status == 0 || !findings.isEmpty,
+        !findings.contains(where: \.file.isEmpty),
+        Env.get("SWIFTLINT", "swiftlint") == "swiftlint",
+        SwiftlintCapture.structuredFlags() == ["--config", config],
+        Lint.complexityRules().joined(separator: ",") == Lint.complexityRulesDefault
+      else { return }
+      let rules = Set(Lint.complexityRules())
+      complexity = findings.filter { rules.contains($0.ruleId) }
+    }
+  }
+
   struct Invocation {
     let executable: String
     let arguments: [String]

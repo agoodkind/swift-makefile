@@ -150,18 +150,16 @@ public enum Lint {
 
   @discardableResult
   public static func runSwiftlint(context: PathContext) -> Bool {
+    runSwiftlint(context: context, batch: SwiftlintCapture.Batch())
+  }
+
+  static func runSwiftlint(context: PathContext, batch: SwiftlintCapture.Batch) -> Bool {
     Capture.ensureMakeDir()
-    guard LintResources.ensure(context: context) else {
-      Output.log("swiftlint: FAILED")
-      Output.log("  swift-mk could not write the SwiftLint configuration.")
-      GateStatus.last = 1
-      Baseline.recordFailedGate("swiftlint")
-      return false
-    }
     Output.debug("swiftlint: running gate")
     let raw = ".make/swiftlint.raw.out"
     let findings = captureSwiftlintStructured(rawPath: raw, onlyRules: [], context: context)
     let status = GateStatus.last
+    batch.record(findings, status: status)
     if !StructuredGate.run(
       gateName: "swiftlint",
       findings: findings,
@@ -185,21 +183,17 @@ public enum Lint {
 
   @discardableResult
   public static func runComplexity(context: PathContext) -> Bool {
+    runComplexity(context: context, batch: SwiftlintCapture.Batch())
+  }
+
+  static func runComplexity(context: PathContext, batch: SwiftlintCapture.Batch) -> Bool {
     Capture.ensureMakeDir()
     Output.debug("lint-complexity: running gate")
-    guard LintResources.ensure(context: context) else {
-      Output.log("lint-complexity: FAILED")
-      Output.log("  swift-mk could not write the SwiftLint configuration.")
-      GateStatus.last = 1
-      Baseline.recordFailedGate("lint-complexity")
-      return false
-    }
-    let raw = ".make/lint-complexity.raw.out"
-    let findings = captureSwiftlintStructured(
-      rawPath: raw,
-      onlyRules: complexityRules(),
-      context: context
-    )
+    let findings =
+      batch.complexity
+      ?? captureSwiftlintStructured(
+        rawPath: ".make/lint-complexity.raw.out", onlyRules: complexityRules(), context: context)
+    batch.complexity = nil
     return StructuredGate.run(
       gateName: "lint-complexity",
       findings: findings,

@@ -2,6 +2,18 @@
 
 The cache subsystem speeds builds across runs and across worktrees, and the engine owns it, so a consumer hand-rolls no caching. The goal is build speed and macOS CI cost, not a cheap skip.
 
+## Local toolchain and lint checks
+
+Make caches compiler capabilities under `SWIFT_MK_CACHE_ROOT`. A change to the selected toolchain or its executables triggers new probes. Help and standalone formatting skip these probes.
+
+On macOS, the analyzer reuses findings for files with matching paths and contents when the binary and enabled rules also match. Each checkout stores its own results. CI scans every file. The engine still applies exclusions and compares findings with current baselines on every scan.
+
+When both SwiftLint checks run together with the shared configuration and default complexity rules, the engine filters the full results for the complexity check. Each check retains its own baseline. Custom rules or flags can require a second scan.
+
+## Linux engine setup
+
+GitHub Actions restores the Linux engine binary by source and runtime. If the binary cache misses, the action requests the matching published binary. Only a missing release asset triggers a source build. That build restores SwiftPM build files from a separate cache for the matching architecture and runtime.
+
 ## Engine-owned cache plan
 
 [`CachePlan`](../../Sources/SwiftMkCore/CachePlan.swift), [`CachePaths`](../../Sources/SwiftMkCore/CachePaths.swift), and [`CacheService`](../../Sources/SwiftMkCore/CacheService.swift) compute the cache plan, resolve the cache paths, and run the cache operations. [`BuildCache`](../../Sources/SwiftMkCore/BuildCache.swift) auto-detects ccache and compiles through it. The deleted `cache-plan.sh` does not return; the logic is Swift.
