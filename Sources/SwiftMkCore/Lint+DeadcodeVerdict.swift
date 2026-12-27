@@ -31,7 +31,8 @@ extension Lint {
   /// `DeadcodeScan.diagnoseFailedCoverage`.
   static func classifyDeadcodeFailure(rawLines: [String]) -> DeadcodeFailure {
     let joined = rawLines.joined(separator: "\n")
-    if joined.contains("produced no index")
+    if joined.contains(missingPackageIndex)
+      || joined.contains("produced no index")
       || joined.contains("unbuilt)")
       || joined.contains("no index store under")
     {
@@ -84,7 +85,7 @@ extension Lint {
       return true
     }
     let failure = classifyDeadcodeFailure(rawLines: rawLines)
-    if status >= deadcodeHardFailStatus || failure == .buildFailed {
+    if status >= deadcodeHardFailStatus || failure == .buildFailed || failure == .incompleteIndex {
       Output.log("lint-deadcode: FAILED")
       if failure == .unknown {
         Output.log("  Exit status: \(status)\n")

@@ -237,11 +237,11 @@ public enum Lint {
       return nil
     }
     Output.log(DeadcodeScan.packageScanLabel)
-    let args = peripheryPackageScanArguments()
-    // periphery builds the package and must share BuildLock with other builds.
+    // Keep both scan attempts under the package build lock.
     let result = BuildLock.withLock {
-      Shell.runForwardingAndCapturing(
-        periphery, args, environment: lintEnvironment())
+      scanPackage { arguments in
+        Shell.runForwardingAndCapturing(periphery, arguments, environment: lintEnvironment())
+      }
     }
     GateStatus.last = result.status
     Capture.write(DeadcodeScan.packageScanLabel + "\n" + result.combined, to: rawPath)
@@ -256,13 +256,28 @@ public enum Lint {
     return indexStore
   }
 
+  static let missingPackageIndex = "Error: Failed to locate the SwiftPM index store."
+
+  static func scanPackage(run: ([String]) -> Shell.Result) -> Shell.Result {
+    let arguments = peripheryPackageScanArguments()
+    let result = run(arguments)
+    guard result.status == 1, result.combined.contains(missingPackageIndex),
+      arguments.contains("-cache-compile-job")
+    else { return result }
+    Output.warning(
+      "Periphery could not find the SwiftPM index. Retrying the scan without compiler caching.")
+    return run(peripheryPackageScanArguments(rebuildIndex: true))
+  }
+
   // Periphery and product builds must use compatible module-cache settings.
   // Include compile-cache flags even when PERIPHERY_ARGS overrides scan options.
-  static func peripheryPackageScanArguments() -> [String] {
+  static func peripheryPackageScanArguments(rebuildIndex: Bool = false) -> [String] {
     var args = Env.words(
       Env.get("PERIPHERY_ARGS", "scan --config .make/periphery.yml --strict"))
     // Periphery joins these arguments into a Bash command before it runs SwiftPM.
-    var compileFlags = SwiftPM.compileCacheArguments().map { argument in
+    let flags =
+      rebuildIndex ? ["-Xswiftc", "-explicit-module-build"] : SwiftPM.compileCacheArguments()
+    var compileFlags = flags.map { argument in
       if argument.contains(where: \.isWhitespace) || argument.contains("'") {
         return Build.shellQuoted(argument)
       }

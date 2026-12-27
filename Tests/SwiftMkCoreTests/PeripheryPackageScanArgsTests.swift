@@ -56,6 +56,30 @@ enum PeripheryPackageScanArgsTests {
   }
 
   @Test
+  static func retriesMissingIndexOnceAndRejectsAnotherMissingIndex() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { removeTemporary(path.path) }
+    let message = "Error: Failed to locate the SwiftPM index store. Looked for a 'v5' directory in:"
+    try message.write(to: path, atomically: true, encoding: .utf8)
+    withEnv(
+      peripheryArgs: "scan --strict -- -Xswiftc -DFOO",
+      compileCacheEnabled: "YES",
+      cachePath: "/tmp/periphery-cas-test"
+    ) {
+      var calls: [[String]] = []
+      let result = Lint.scanPackage { arguments in
+        calls.append(arguments)
+        return Shell.Result(status: 1, stdout: "", stderr: message)
+      }
+      #expect(calls.count == 2)
+      #expect(calls.first?.contains("-cache-compile-job") == true)
+      #expect(calls.last?.contains("-cache-compile-job") == false)
+      #expect(calls.last?.contains("-DFOO") == true)
+      #expect(Lint.reportDeadcodeBuildFailure(rawPath: path.path, status: result.status))
+    }
+  }
+
+  @Test
   static func staysPlainWhenCompileCacheDisabled() {
     withEnv(
       peripheryArgs: "scan --config .make/periphery.yml --strict",
