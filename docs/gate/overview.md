@@ -1,17 +1,25 @@
-# Build gate
+# What stops a build
 
-Local `make build` runs lint before it invokes the configured build command. Each compiler step can run for as long as the build needs. Direct `swift-mk toolchain` commands do not run lint.
+When Make needs to rebuild, `swift-mk make build` runs the project's compile command only after the required checks pass. A project with a separate build target can use `swift-mk build --command` to apply the checks to its own command. A lint failure stops the build before the compiler can produce a new product.
 
-[GatedBuild](../../Sources/SwiftMkCore/GatedBuild.swift) runs the required checks before it calls the compile closure. [HardGateTests](../../Tests/SwiftMkCoreTests/HardGateTests.swift) verifies that a failed check prevents compilation.
+## Which checks run
 
-## Build chokepoints
+The build checks project requirements, generates the project and prepares signing. It then checks [build tool invocations](../build/enforcement.md), source quality, target membership and [unused code](../deadcode/overview.md). It also audits dependencies and runs the project's log audit when the project supplies one.
 
-Every build the engine drives goes through one of two chokepoints, which share the build lock and cache settings. [`Toolchain`](../../Sources/SwiftMkCore/Toolchain.swift) drives xcodebuild, and [`SwiftPM`](../../Sources/SwiftMkCore/SwiftPM.swift) drives the `swift` command-line tool as a subprocess. The engine does not link the swift-package-manager library. [NoLibSwiftPMImportTests](../../Tests/SwiftMkCoreTests/NoLibSwiftPMImportTests.swift) enforces that. See [build](../build/overview.md) for the routing contract and the cache flags.
+Only a valid GitHub identity token for the current repository and workflow run lets a build defer lint to the [CI quality stage](../ci/overview.md). A missing token or a failed verification leaves the build checks active.
 
-## No direct toolchain in consumer files
+## How paths select lint rules
 
-[`BuildToolingAudit`](../../Sources/SwiftMkCore/BuildToolingAudit.swift) fails the gate when a consumer Makefile invokes `tuist`, `xcodegen`, `xcodebuild`, or `codesign` directly instead of routing through `$(SWIFT_MK_BIN) toolchain`. There is no opt-out marker.
+Git supplies tracked and untracked Swift files under the working directory. The engine omits ignored untracked files and declared generated outputs. Each tool applies its own exclusion patterns.
 
-## Serialized per worktree
+The engine treats a file as a test when its filename ends in `Tests.swift` or a parent directory name ends in `Tests`. The formatter checks both groups. SwiftLint applies the full project rules to app code and a smaller set to tests. Test files keep the test-specific and custom rules, plus the header check outside GitHub Actions. The engine reports complexity separately from other app findings. It omits test files from complexity, custom SwiftSyntax analysis and unused-code findings.
 
-[`BuildLock`](../../Sources/SwiftMkCore/BuildLock.swift) serializes every build the engine drives in one worktree behind one re-entrant `flock`, while builds in separate worktrees stay parallel. See the [dead-code gate](../deadcode/overview.md) for why a partial index must never be scanned.
+A path can misrepresent what a target actually builds. For example, a Swift file under a directory named `WidgetTests` would receive test rules even if the app compiled it. The membership check rejects that mismatch. It also rejects an app path that only test targets compile and app code outside every target. The check reads Xcode projects and Swift package descriptions without compiling the product.
+
+## Which commands can check sources alone
+
+`make lint` and `make check` inspect sources without requiring signing credentials or generating a project. They can also inspect an existing Xcode project or a root Swift package without a generation command. The commit hook checks staged changes without requiring a generated project.
+
+A full build rejects file and line filters. `make lint-files` checks selected files, and `make lint-diff` checks staged changes. Neither command authorizes a later build.
+
+`make test` checks required settings and prepares the project before testing. Tests can compile code without running the build's lint checks. Direct toolchain commands also do not run lint.
