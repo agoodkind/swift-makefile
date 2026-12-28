@@ -85,55 +85,68 @@ resolve_version() {
         printf '%s' "$VERSION"
         return
     fi
-    # /releases/latest returns the newest published release and excludes drafts,
-    # so a stray draft never resolves to a tag that 404s on download. The engine
-    # publishes full releases. Parse tag_name with grep/sed so a fresh host needs
-    # no jq.
-    curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-        | grep -m1 '"tag_name"' \
-        | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' \
-        || die "failed to query latest release from $REPO" 2
+    local release
+    release=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest") \
+        || die "curl exited $? while querying $REPO: $release" 2
+    /usr/bin/plutil -extract tag_name raw -o - - <<< "$release" \
+        || die "plutil exited $? while reading the release tag" 2
+}
+
+INSTALL_DIR=""
+MOUNTED=0
+
+cleanup_install() {
+    local status=$?
+    if [[ "$MOUNTED" == 1 ]]; then
+        if hdiutil detach "$INSTALL_DIR/mnt"; then
+            MOUNTED=0
+        else
+            die "hdiutil detach exited $?. Detach $INSTALL_DIR/mnt before cleanup." 2
+        fi
+    fi
+    rm -rf "$INSTALL_DIR" || die "temporary directory cleanup exited $?" 2
+    exit "$status"
 }
 
 install_bin() {
-    local tag url tmpdir dmg mnt
+    local tag url dmg mnt
     tag="$(resolve_version)"
     [[ -n "$tag" ]] || die "could not resolve release tag (use --version)"
 
     url="https://github.com/$REPO/releases/download/$tag/$ASSET"
-    tmpdir="$(mktemp -d)"
-    mnt="$tmpdir/mnt"
-    # shellcheck disable=SC2064
-    trap "hdiutil detach '$mnt' -quiet 2>/dev/null || true; rm -rf '$tmpdir'" EXIT
+    INSTALL_DIR="$(mktemp -d)"
+    mnt="$INSTALL_DIR/mnt"
+    trap cleanup_install EXIT
 
-    dmg="$tmpdir/$ASSET"
+    dmg="$INSTALL_DIR/$ASSET"
     printf 'install.sh: downloading %s\n' "$url"
-    curl -fsSL "$url" -o "$dmg" || die "download failed: $url" 2
+    curl -fsSL "$url" -o "$dmg" || die "curl exited $?: $url" 2
 
     # The staple is the offline proof of notarization; validate before trusting.
-    xcrun stapler validate "$dmg" || die "notarization staple invalid: $dmg" 2
+    xcrun stapler validate "$dmg" || die "xcrun stapler exited $?: $dmg" 2
 
     mkdir -p "$mnt"
-    hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" >/dev/null \
-        || die "could not mount $dmg" 2
+    hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" \
+        || die "hdiutil attach exited $?: $dmg" 2
+    MOUNTED=1
 
     local extracted="$mnt/$BINARY"
     [[ -x "$extracted" ]] || die "$BINARY not found in $dmg at $extracted" 2
 
     # Verify the mounted binary BEFORE writing it into the bin dir, so a binary
     # that fails verification is never left on disk. Pin the Developer ID team.
-    codesign --verify --strict "$extracted" || die "codesign verify failed: $extracted" 2
+    codesign --verify --strict "$extracted" || die "codesign verify exited $?: $extracted" 2
     local details
-    details="$(codesign -dvv "$extracted" 2>&1 || true)"
+    details="$(codesign -dvv "$extracted" 2>&1)" || die "codesign -dvv exited $?: $details" 2
     case "$details" in
         *"TeamIdentifier=$TEAM_ID"*) : ;;
         *) die "unexpected code-signing team (want $TEAM_ID): $extracted" 2 ;;
     esac
 
     mkdir -p "$BIN_DIR"
-    install -m 0755 "$extracted" "$BIN_DIR/$BINARY" || die "install failed: $BIN_DIR/$BINARY" 2
+    install -m 0755 "$extracted" "$BIN_DIR/$BINARY" || die "install exited $?: $BIN_DIR/$BINARY" 2
     printf 'install.sh: installed %s (%s)\n' "$BIN_DIR/$BINARY" "$tag"
-    "$BIN_DIR/$BINARY" version
+    "$BIN_DIR/$BINARY" version || die "$BINARY version exited $?" 2
 }
 
 while [[ $# -gt 0 ]]; do
