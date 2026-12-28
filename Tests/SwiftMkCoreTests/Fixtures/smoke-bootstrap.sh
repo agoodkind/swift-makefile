@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -eu
+set -Eeuo pipefail
+trap 'printf "%s: command on line %d exited %d.\n" "${0##*/}" "$LINENO" "$?" >&2' ERR
 
 if [[ "${1:-}" == provision-bundle ]]; then
     printf 'fresh\n' > .make/swift.mk

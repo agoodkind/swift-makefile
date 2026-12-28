@@ -1,171 +1,138 @@
 #!/usr/bin/env bash
-#
-# install.sh downloads the signed, notarized swift-mk-maint_darwin_arm64.dmg from
-# the latest GitHub release of agoodkind/swift-makefile or the tag passed with
-# --version. It checks the notarization staple and the Developer ID team, then
-# installs swift-mk-maint into $XDG_BIN_HOME, $HOME/.local/bin, or the folder passed
-# with --bin-dir. swift-mk-maint provides the version, update, and cache prune
-# commands. The full swift-mk engine runs the lint, build, and dead-code gates.
-# install.sh does not install the engine.
-#
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/agoodkind/swift-makefile/main/install.sh | bash
-#
-# Local checkout:
-#   ./install.sh [flags]
-#
-# Flags:
-#   --version TAG   pin to a specific release tag (default: latest)
-#   --bin-dir DIR   override install dir (default: $XDG_BIN_HOME or $HOME/.local/bin)
-#   -h, --help      show this help
-#
-# Exit codes:
-#   0 success
-#   1 usage / unsupported platform
-#   2 download / mount / verify / install failure
-
+# Install the maintenance tool on Apple silicon. Consumer builds use bootstrap.mk.
 set -euo pipefail
 
-REPO="agoodkind/swift-makefile"
-ASSET="swift-mk-maint_darwin_arm64.dmg"
-BINARY="swift-mk-maint"
-# Pin the expected Developer ID team so a validly-signed binary from a different
-# team cannot pass verification (the update engine pins the same team).
-TEAM_ID="H3BMXM4W7H"
+REPO=agoodkind/swift-makefile
+ASSET=swift-mk-maint_darwin_arm64.dmg
+BINARY=swift-mk-maint
+TEAM_ID=H3BMXM4W7H
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 VERSION=""
+INSTALL_DIR=""
+MOUNTED=0
 
 usage() {
-    # Embed the help text rather than reading $0, which is `bash` (not this
-    # script) under the documented `curl | bash` pattern.
     cat <<'USAGE'
-install.sh downloads the signed, notarized swift-mk-maint_darwin_arm64.dmg from
-the latest GitHub release of agoodkind/swift-makefile or the tag passed with
---version. It checks the notarization staple and the Developer ID team, then
-installs swift-mk-maint into $XDG_BIN_HOME, $HOME/.local/bin, or the folder passed
-with --bin-dir. swift-mk-maint provides the version, update, and cache prune
-commands. The full swift-mk engine runs the lint, build, and dead-code gates.
-install.sh does not install the engine.
-
-Usage:
-  curl -fsSL https://raw.githubusercontent.com/agoodkind/swift-makefile/main/install.sh | bash
-
-Local checkout:
-  ./install.sh [flags]
-
-Flags:
-  --version TAG   pin to a specific release tag (default: latest)
-  --bin-dir DIR   override install dir (default: $XDG_BIN_HOME or $HOME/.local/bin)
-  -h, --help      show this help
+Run ./install.sh [--version TAG] [--bin-dir DIR] to install swift-mk-maint.
+The installer checks notarization and the Developer ID signature before installation.
+Without a tag it selects the latest release. The default destination is
+$XDG_BIN_HOME or $HOME/.local/bin.
 USAGE
 }
 
-# die prints a message and exits. The second argument is the exit code and
-# defaults to 1 (usage / unsupported platform); operational failures pass 2.
 die() {
     printf 'install.sh: %s\n' "$1" >&2
     exit "${2:-1}"
 }
 
-need() {
-    command -v "$1" >/dev/null 2>&1 || die "missing dependency: $1"
+run() {
+    if "$@"; then
+        return 0
+    else
+        die "$1 exited $?" 2
+    fi
 }
 
-require_darwin_arm64() {
-    if [[ "$(uname -s)" != "Darwin" ]]; then
-        die "swift-mk is macOS only (got $(uname -s))"
+capture() {
+    local output status
+    if output=$("$@" 2>&1); then
+        printf '%s' "$output"
+    else
+        status=$?
+        die "$1 exited $status: $output" 2
     fi
-    if [[ "$(uname -m)" != "arm64" ]]; then
-        die "swift-mk ships only for Apple silicon (got $(uname -m))"
-    fi
+}
+
+parse_options() {
+    while (( $# )); do
+        case "$1" in
+            --version)
+                shift
+                VERSION="${1:?--version requires a value}"
+                ;;
+            --bin-dir)
+                shift
+                BIN_DIR="${1:?--bin-dir requires a value}"
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *) die "Unknown flag $1. Run install.sh --help." ;;
+        esac
+        shift
+    done
 }
 
 resolve_version() {
-    if [[ -n "$VERSION" ]]; then
-        printf '%s' "$VERSION"
-        return
-    fi
     local release
-    release=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest") \
-        || die "curl exited $? while querying $REPO: $release" 2
-    /usr/bin/plutil -extract tag_name raw -o - - <<< "$release" \
-        || die "plutil exited $? while reading the release tag" 2
+    if [[ -z "$VERSION" ]]; then
+        release=$(capture curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")
+        VERSION=$(capture /usr/bin/plutil -extract tag_name raw -o - - <<< "$release")
+    fi
+    if [[ ! "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+        die "Check the release tag or supply --version TAG."
+    fi
 }
-
-INSTALL_DIR=""
-MOUNTED=0
 
 cleanup_install() {
     local status=$?
-    if [[ "$MOUNTED" == 1 ]]; then
-        if hdiutil detach "$INSTALL_DIR/mnt"; then
-            MOUNTED=0
-        else
-            die "hdiutil detach exited $?. Detach $INSTALL_DIR/mnt before cleanup." 2
-        fi
+    trap - EXIT
+    if (( MOUNTED )) && ! run_detach; then
+        die "Detach $INSTALL_DIR/mnt before removing the temporary directory." 2
     fi
-    rm -rf "$INSTALL_DIR" || die "temporary directory cleanup exited $?" 2
+    run rm -rf "$INSTALL_DIR"
     exit "$status"
 }
 
-install_bin() {
-    local tag url dmg mnt
-    tag="$(resolve_version)"
-    [[ -n "$tag" ]] || die "could not resolve release tag (use --version)"
-
-    url="https://github.com/$REPO/releases/download/$tag/$ASSET"
-    INSTALL_DIR="$(mktemp -d)"
-    mnt="$INSTALL_DIR/mnt"
-    trap cleanup_install EXIT
-
-    dmg="$INSTALL_DIR/$ASSET"
-    printf 'install.sh: downloading %s\n' "$url"
-    curl -fsSL "$url" -o "$dmg" || die "curl exited $?: $url" 2
-
-    # The staple is the offline proof of notarization; validate before trusting.
-    xcrun stapler validate "$dmg" || die "xcrun stapler exited $?: $dmg" 2
-
-    mkdir -p "$mnt"
-    hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" \
-        || die "hdiutil attach exited $?: $dmg" 2
-    MOUNTED=1
-
-    local extracted="$mnt/$BINARY"
-    [[ -x "$extracted" ]] || die "$BINARY not found in $dmg at $extracted" 2
-
-    # Verify the mounted binary BEFORE writing it into the bin dir, so a binary
-    # that fails verification is never left on disk. Pin the Developer ID team.
-    codesign --verify --strict "$extracted" || die "codesign verify exited $?: $extracted" 2
-    local details
-    details="$(codesign -dvv "$extracted" 2>&1)" || die "codesign -dvv exited $?: $details" 2
-    case "$details" in
-        *"TeamIdentifier=$TEAM_ID"*) : ;;
-        *) die "unexpected code-signing team (want $TEAM_ID): $extracted" 2 ;;
-    esac
-
-    mkdir -p "$BIN_DIR"
-    install -m 0755 "$extracted" "$BIN_DIR/$BINARY" || die "install exited $?: $BIN_DIR/$BINARY" 2
-    printf 'install.sh: installed %s (%s)\n' "$BIN_DIR/$BINARY" "$tag"
-    "$BIN_DIR/$BINARY" version || die "$BINARY version exited $?" 2
+run_detach() {
+    if hdiutil detach "$INSTALL_DIR/mnt"; then
+        return 0
+    else
+        printf 'install.sh: hdiutil detach exited %d\n' "$?" >&2
+        return 1
+    fi
 }
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --version) shift; VERSION="${1:?--version requires a value}" ;;
-        --bin-dir) shift; BIN_DIR="${1:?--bin-dir requires a value}" ;;
-        -h|--help) usage; exit 0 ;;
-        *) die "unknown flag: $1 (try --help)" ;;
-    esac
-    shift
-done
+mount_release() {
+    local image="$INSTALL_DIR/$ASSET"
+    local url="https://github.com/$REPO/releases/download/$VERSION/$ASSET"
+    printf 'install.sh: downloading %s\n' "$url"
+    run curl -fsSL "$url" -o "$image"
+    run xcrun stapler validate "$image"
+    run mkdir -p "$INSTALL_DIR/mnt"
+    run hdiutil attach "$image" -nobrowse -readonly -mountpoint "$INSTALL_DIR/mnt"
+    MOUNTED=1
+}
 
-require_darwin_arm64
-need curl
-need hdiutil
-need xcrun
-need codesign
-need install
+install_verified() {
+    local file="$INSTALL_DIR/mnt/$BINARY" details
+    if [[ ! -x "$file" || -L "$file" ]]; then
+        die "The disk image lacks an executable $BINARY." 2
+    fi
+    run codesign --verify --strict "$file"
+    details=$(capture codesign -dvv "$file")
+    if [[ $'\n'"$details"$'\n' != *$'\n'"TeamIdentifier=$TEAM_ID"$'\n'* ]]; then
+        die "Unexpected signing team for $file: $details" 2
+    fi
+    run mkdir -p "$BIN_DIR"
+    run install -m 0755 "$file" "$BIN_DIR/$BINARY"
+    run "$BIN_DIR/$BINARY" version
+    printf 'install.sh: installed %s (%s)\n' "$BIN_DIR/$BINARY" "$VERSION"
+}
 
-install_bin
+main() {
+    local platform
+    parse_options "$@"
+    platform=$(capture uname -sm)
+    if [[ "$platform" != "Darwin arm64" ]]; then
+        die "Use an Apple silicon Mac to install $BINARY. Found $platform."
+    fi
+    resolve_version
+    INSTALL_DIR=$(capture mktemp -d)
+    trap cleanup_install EXIT
+    mount_release
+    install_verified
+}
 
-printf 'install.sh: done\n'
+main "$@"

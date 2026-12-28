@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-trap 'printf "release-linux: command at line %d exited %d\n" "$LINENO" "$?" >&2' ERR
 
+# shellcheck source=scripts/release-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/release-common.sh"
+
+readonly VERSION_FILE=Sources/SwiftMkMaintCore/ReleaseVersion.swift
 : "${RELEASE_TAG:?Set RELEASE_TAG to the resolved release tag.}"
 : "${RELEASE_SOURCE_SHA:?Set RELEASE_SOURCE_SHA to the resolved commit.}"
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory.}"
-ASSET=swift-mk_linux_amd64.tar.gz
-VERSION_FILE=Sources/SwiftMkMaintCore/ReleaseVersion.swift
 
-die() {
-    printf 'release-linux: %s\n' "$1" >&2
-    exit 1
-}
-
-capture() {
-    local output status
-    if output=$("$@"); then
-        printf '%s' "$output"
-    else
-        status=$?
-        printf 'release-linux: %s exited %d\n%s\n' "$1" "$status" "$output" >&2
-        return "$status"
+validate_source() {
+    local platform commit
+    platform=$(capture uname -sm)
+    if [[ "$platform" != "Linux x86_64" ]]; then
+        die "Run this command on Linux x86_64."
+    fi
+    validate_tag "$RELEASE_TAG"
+    commit=$(capture git rev-parse HEAD)
+    if [[ "$commit" != "$RELEASE_SOURCE_SHA" ]]; then
+        die "Git checked out $commit. Expected $RELEASE_SOURCE_SHA."
     fi
 }
 
@@ -35,7 +33,7 @@ build_linux() {
     unset SWIFT_MK_BIN SWIFT_MK_FORCE_REFRESH _SWIFT_MK_PROVISIONED
     SWIFT_MK_DEV_DIR="$PWD" SWIFT_MK_BUILD_CONFIG=release bash scripts/swift-mk-bootstrap.sh
     mkdir -p "$RUNNER_TEMP/linux-dist"
-    tar -czf "$RUNNER_TEMP/linux-dist/$ASSET" -C .make swift-mk
+    tar -czf "$RUNNER_TEMP/linux-dist/$LINUX_ASSET" -C .make swift-mk
 }
 
 verify_runtime() {
@@ -54,8 +52,29 @@ verify_runtime() {
     "$binary" ci --help
 }
 
-check_archive() {
-    local archive="$1" directory version binary
+verify_make() (
+    local binary="$1" project="$2/project with spaces" output status
+    mkdir -p "$project"
+    cp Tests/SwiftMkCoreTests/Fixtures/stamp.mk "$project/Makefile"
+    cd "$project"
+    export SWIFT_MK_BIN="$binary"
+    export MAKE_TEST_BYTES=$'\xff'
+    "$binary" provision-bundle
+    make help "SWIFT_MK_BIN=$binary"
+    if output=$(make help "SWIFT_MK_BIN=$binary" REPLACEMENT=build 2>&1); then
+        printf '%s\n' "$output"
+        die "Make accepted a competing build recipe."
+    else
+        status=$?
+        printf 'release-linux: conflicting recipe exited %d.\n%s\n' "$status" "$output" >&2
+    fi
+    if [[ "$output" != *"shared recipe for build"* ]]; then
+        die "Make failed without identifying the conflicting recipe."
+    fi
+)
+
+verify_archive() {
+    local archive="$1" mode="$2" directory binary version
     directory=$(capture mktemp -d "$RUNNER_TEMP/release-linux.XXXXXXXX")
     binary="$directory/swift-mk"
     tar -xzf "$archive" -C "$directory" swift-mk
@@ -67,35 +86,25 @@ check_archive() {
     if [[ "$version" != "version: $RELEASE_TAG" ]]; then
         die "$archive reports $version. Expected version: $RELEASE_TAG."
     fi
-    printf 'release-linux: %s verified for %s\n' "$archive" "$RELEASE_SOURCE_SHA"
-    if [[ "$2" == publish ]]; then
-        : "${GITHUB_ENV:?Set GITHUB_ENV to the Actions environment file.}"
-        printf 'SWIFT_MK_BIN=%s\n' "$binary" >> "$GITHUB_ENV"
+    printf 'release-linux: verified %s for %s.\n' "$archive" "$RELEASE_SOURCE_SHA"
+    verify_make "$binary" "$directory"
+    if [[ "$mode" == publish ]]; then
+        printf 'SWIFT_MK_BIN=%s\n' "$binary" >> "${GITHUB_ENV:?Set GITHUB_ENV to the Actions environment file.}"
     else
         rm -rf "$directory"
     fi
 }
 
-PLATFORM=$(capture uname -sm)
-if [[ "$PLATFORM" != "Linux x86_64" ]]; then
-    die "Run this command on Linux x86_64."
-fi
-if [[ ! "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
-    die "Invalid release tag."
-fi
-COMMIT=$(capture git rev-parse HEAD)
-if [[ "$COMMIT" != "$RELEASE_SOURCE_SHA" ]]; then
-    die "Checked out $COMMIT. Expected $RELEASE_SOURCE_SHA."
-fi
+validate_source
 case "${1:-}" in
     build)
         build_linux
-        check_archive "$RUNNER_TEMP/linux-dist/$ASSET" build
+        verify_archive "$RUNNER_TEMP/linux-dist/$LINUX_ASSET" build
         ;;
     publish)
         : "${DIST_DIR:?Set DIST_DIR to the verified distribution directory.}"
-        grep -E "^[a-fA-F0-9]{64} [ *]swift-mk_linux_amd64[.]tar[.]gz$" "$DIST_DIR/checksums.txt"
-        check_archive "$DIST_DIR/$ASSET" publish
+        require_linux_asset
+        verify_archive "$DIST_DIR/$LINUX_ASSET" publish
         ;;
     *)
         die "Use release-linux.sh build or release-linux.sh publish."

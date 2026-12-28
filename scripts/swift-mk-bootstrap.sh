@@ -6,11 +6,12 @@ DIR="$PWD/.make"
 BINARY="$DIR/swift-mk"
 TAG_FILE="$BINARY.release-tag"
 CHECKED="$DIR/.swift-mk-release-checked"
+REUSE_SECONDS=3600
+INSTALLED_TAG=""
 RELEASES="${SWIFT_MK_RELEASE_BASE:-https://github.com}"
 RELEASES="${RELEASES%/}/${SWIFT_MK_API_REPO:-agoodkind/swift-makefile}/releases"
 REFRESH="${SWIFT_MK_FORCE_REFRESH:-0}"
 TEAM_ID=H3BMXM4W7H
-REUSE_SECONDS=3600
 LOCK_DIR="$DIR/.swift-mk-lock"
 OWNER=""
 WORK=""
@@ -49,25 +50,32 @@ capture() {
     fi
 }
 
+detach_if_mounted() {
+    if (( ! ATTACHED )); then
+        return 0
+    fi
+    if run hdiutil detach "$MOUNT" -force; then
+        ATTACHED=0
+        return 0
+    fi
+    printf 'swift-mk: detach the disk image at %s manually.\n' "$MOUNT" >&2
+    return 1
+}
+
 cleanup() {
     local status=$?
     trap - EXIT
-    if (( ATTACHED )); then
-        if run hdiutil detach "$MOUNT" -force; then
-            ATTACHED=0
-        else
-            printf 'swift-mk: detach the disk image at %s manually.\n' "$MOUNT" >&2
-            status=1
-        fi
+    if ! detach_if_mounted; then
+        status=1
     fi
-    if [[ -n "$MOUNT" && "$ATTACHED" == 0 ]]; then
-        run rmdir "$MOUNT" || status=1
+    if [[ -n "$MOUNT" && "$ATTACHED" == 0 ]] && ! run rmdir "$MOUNT"; then
+        status=1
     fi
-    if [[ -n "$WORK" && "$ATTACHED" == 0 ]]; then
-        run rm -rf "$WORK" || status=1
+    if [[ -n "$WORK" && "$ATTACHED" == 0 ]] && ! run rm -rf "$WORK"; then
+        status=1
     fi
-    if [[ -n "$OWNER" ]]; then
-        run rm -f "$OWNER" || status=1
+    if [[ -n "$OWNER" ]] && ! run rm -f "$OWNER"; then
+        status=1
     fi
     exit "$status"
 }
@@ -78,51 +86,63 @@ process_start() {
     local started stat_text
     local -a fields
     if [[ -r "/proc/$1/stat" ]]; then
-        stat_text=$(capture cat "/proc/$1/stat") || return $?
+        if ! stat_text=$(capture cat "/proc/$1/stat"); then
+            return 1
+        fi
         # Linux field 22 follows the process name, which can contain parentheses.
         read -r -a fields <<< "${stat_text##*)}"
         printf '%s' "${fields[19]}"
         return 0
     fi
-    started=$(LC_ALL=C capture ps -o lstart= -p "$1") || return $?
+    if ! started=$(LC_ALL=C capture ps -o lstart= -p "$1"); then
+        return 1
+    fi
     printf '%s' "${started//[[:space:]]/}"
 }
 
+owner_is_live() {
+    local record="$1" pid started current
+    if [[ "$record" == "$OWNER" || ! -e "$record" ]]; then
+        return 1
+    fi
+    IFS=. read -r _ pid started _ <<< "${record##*/}"
+    if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+        die "Invalid lock record $record. Check the owner before removing it."
+    fi
+    if kill -0 "$pid"; then
+        if ! current=$(process_start "$pid"); then
+            return 0
+        fi
+        if [[ "$current" == "$started" ]]; then
+            return 0
+        fi
+    else
+        printf 'swift-mk: owner probe for %s exited %d. Removing stale record.\n' "$pid" "$?" >&2
+    fi
+    if ! run rm -f "$record"; then
+        exit 1
+    fi
+    return 1
+}
+
+another_owner_exists() {
+    local record
+    for record in "$LOCK_DIR"/owner.*; do
+        if owner_is_live "$record"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 acquire_lock() {
-    local start="$SECONDS" token record owner_pid other_start current_start live
+    local start="$SECONDS" token
     run mkdir -p "$LOCK_DIR"
     token=$(process_start "$$")
     while true; do
         OWNER="$LOCK_DIR/owner.$$.$token.$RANDOM"
         : > "$OWNER"
-        live=0
-        for record in "$LOCK_DIR"/owner.*; do
-            if [[ "$record" == "$OWNER" || ! -e "$record" ]]; then
-                continue
-            fi
-            IFS=. read -r _ owner_pid other_start _ <<< "${record##*/}"
-            if [[ ! "$owner_pid" =~ ^[0-9]+$ ]]; then
-                die "Invalid lock record $record. Inspect the owner before removing it."
-            fi
-            if [[ ! -e "$record" ]]; then
-                continue
-            fi
-            if kill -0 "$owner_pid"; then
-                if ! current_start=$(process_start "$owner_pid"); then
-                    live=1
-                    break
-                fi
-                if [[ "$current_start" == "$other_start" ]]; then
-                    live=1
-                    break
-                fi
-            else
-                printf 'swift-mk: owner probe for %s exited %d. Removing stale record.\n' \
-                    "$owner_pid" "$?" >&2
-            fi
-            run rm -f "$record"
-        done
-        if (( ! live )); then
+        if ! another_owner_exists; then
             return 0
         fi
         run rm -f "$OWNER"
@@ -159,15 +179,24 @@ link_index_store() {
     elif [[ "$developer" == *.app ]]; then
         developer="$developer/Contents/Developer"
     fi
-    for library in \
-        "$developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib" \
-        "$developer/usr/lib/libIndexStore.dylib"; do
+    local -a libraries=(
+        "$developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib"
+        "$developer/usr/lib/libIndexStore.dylib"
+    )
+    for library in "${libraries[@]}"; do
         if [[ -f "$library" ]]; then
             run ln -sfn "$library" "$destination/libIndexStore.dylib"
             return 0
         fi
     done
     die "Cannot find libIndexStore.dylib under $developer. Select Xcode with xcode-select -s."
+}
+
+activate_binary() {
+    link_index_store "$WORK"
+    launch "$WORK/swift-mk"
+    run rm -f "$TAG_FILE" "$CHECKED"
+    run mv -f "$WORK/swift-mk" "$BINARY"
 }
 
 build_dev_engine() {
@@ -204,10 +233,7 @@ build_dev_engine() {
         run xattr -c "$WORK/swift-mk"
         run codesign --force --sign - "$WORK/swift-mk"
     fi
-    link_index_store "$WORK"
-    launch "$WORK/swift-mk"
-    run rm -f "$TAG_FILE" "$CHECKED"
-    run mv -f "$WORK/swift-mk" "$BINARY"
+    activate_binary
 }
 
 select_asset() {
@@ -222,11 +248,15 @@ select_asset() {
 
 latest_tag() {
     local redirect
-    redirect=$(capture curl -sS --head --connect-timeout 2 --max-time 5 \
-        -o "$WORK/headers" -w '%{http_code} %{redirect_url}' "$RELEASES/latest") || return $?
+    local -a options=(
+        -sS --head --connect-timeout 2 --max-time 5
+        -o "$WORK/headers" -w '%{http_code} %{redirect_url}'
+    )
+    if ! redirect=$(capture curl "${options[@]}" "$RELEASES/latest"); then
+        return 1
+    fi
     if [[ "$redirect" != "302 "*/releases/tag/* ]]; then
-        printf 'swift-mk: release lookup at %s/latest returned HTTP %s\n' \
-            "$RELEASES" "${redirect%% *}" >&2
+        printf 'swift-mk: %s/latest returned HTTP %s\n' "$RELEASES" "${redirect%% *}" >&2
         return 1
     fi
     redirect="${redirect%%[?#]*}"
@@ -249,19 +279,20 @@ fetch_asset() {
 verify_checksum() {
     local expected="" digest name actual
     while read -r digest name || [[ -n "$digest" ]]; do
-        if [[ "${name%$'\r'}" == "$ASSET" ]]; then
-            if [[ -n "$expected" || ! "$digest" =~ ^[a-fA-F0-9]{64}$ ]]; then
-                die "Invalid checksum entry for $ASSET in release $TAG."
-            fi
-            expected="$digest"
+        if [[ "${name%$'\r'}" != "$ASSET" ]]; then
+            continue
         fi
+        if [[ -n "$expected" || ! "$digest" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            die "Invalid checksum entry for $ASSET in release $TAG."
+        fi
+        expected="$digest"
     done < "$WORK/checksums.txt"
     if [[ -z "$expected" ]]; then
         die "checksums.txt does not list $ASSET for release $TAG."
     fi
     if [[ "$SYSTEM" == Darwin ]]; then
         actual=$(capture shasum -a 256 "$WORK/$ASSET")
-    elif command -v sha256sum >/dev/null; then
+    elif command -v sha256sum >&2; then
         actual=$(capture sha256sum "$WORK/$ASSET")
     else
         printf 'swift-mk: sha256sum lookup exited %d. Using shasum instead.\n' "$?" >&2
@@ -273,7 +304,7 @@ verify_checksum() {
 }
 
 extract_disk_image() {
-    local system_temp details status
+    local system_temp details
     run xcrun stapler validate "$WORK/$ASSET"
     # macOS can deny mounts on an external volume containing the checkout.
     system_temp=$(capture getconf DARWIN_USER_TEMP_DIR)
@@ -285,13 +316,12 @@ extract_disk_image() {
     fi
     run codesign --verify --strict "$MOUNT/swift-mk"
     if details=$(codesign -dvv "$MOUNT/swift-mk" 2>&1); then
-        if [[ $'\n'"$details"$'\n' != *$'\n'"TeamIdentifier=$TEAM_ID"$'\n'* ]]; then
-            die "Unexpected signing team for $ASSET. Verify the release source."
-        fi
+        printf 'swift-mk: checking the signing team for %s.\n' "$ASSET" >&2
     else
-        status=$?
-        printf 'swift-mk: codesign -dvv exited %d\n%s\n' "$status" "$details" >&2
-        exit "$status"
+        die "codesign -dvv exited $?: $details"
+    fi
+    if [[ $'\n'"$details"$'\n' != *$'\n'"TeamIdentifier=$TEAM_ID"$'\n'* ]]; then
+        die "Unexpected signing team for $ASSET. Verify the release source."
     fi
     run cp "$MOUNT/swift-mk" "$WORK/swift-mk"
     run hdiutil detach "$MOUNT"
@@ -299,10 +329,10 @@ extract_disk_image() {
 }
 
 record_release() {
-    local checked
-    checked=$(capture date +%s)
     printf '%s\n' "$TAG" > "$WORK/tag"
     run mv -f "$WORK/tag" "$TAG_FILE"
+    local checked
+    checked=$(capture date +%s)
     printf '%s\n%s\n' "$checked" "$TAG" > "$WORK/checked"
     run mv -f "$WORK/checked" "$CHECKED"
 }
@@ -319,25 +349,35 @@ reuse_on_failure() {
     die "$cause. Restore network access and retry."
 }
 
+recent_install() {
+    local timestamp checked cached_tag
+    if [[ "$REFRESH" == 1 || -z "$INSTALLED_TAG" || ! -f "$CHECKED" ]]; then
+        return 1
+    fi
+    if ! { read -r checked && read -r cached_tag; } < "$CHECKED"; then
+        printf 'swift-mk: cannot read %s. The installer will check the latest release.\n' "$CHECKED" >&2
+        return 1
+    fi
+    if [[ ! "$checked" =~ ^[0-9]+$ || "$cached_tag" != "$INSTALLED_TAG" ]]; then
+        return 1
+    fi
+    if ! timestamp=$(capture date +%s); then
+        return 1
+    fi
+    if (( timestamp < checked || timestamp - checked >= REUSE_SECONDS )); then
+        return 1
+    fi
+    launch "$BINARY"
+}
+
 install_release() {
-    local now checked cached_tag
     select_asset
     INSTALLED_TAG=""
     if [[ -f "$TAG_FILE" ]]; then
         INSTALLED_TAG=$(capture cat "$TAG_FILE")
     fi
-    if [[ "$REFRESH" != 1 && -n "$INSTALLED_TAG" && -f "$CHECKED" ]]; then
-        now=$(capture date +%s)
-        {
-            read -r checked
-            read -r cached_tag
-        } < "$CHECKED"
-        if [[ "$checked" =~ ^[0-9]+$ && "$cached_tag" == "$INSTALLED_TAG" ]] \
-            && (( now >= checked && now - checked < REUSE_SECONDS )); then
-            if launch "$BINARY"; then
-                return 0
-            fi
-        fi
+    if recent_install; then
+        return
     fi
     if ! latest_tag; then
         reuse_on_failure "Cannot resolve the latest release"
@@ -363,11 +403,15 @@ install_release() {
             die "$ASSET does not contain a regular swift-mk file."
         fi
     fi
-    link_index_store "$WORK"
-    launch "$WORK/swift-mk"
-    run rm -f "$TAG_FILE" "$CHECKED"
-    run mv -f "$WORK/swift-mk" "$BINARY"
+    activate_binary
     record_release
+}
+
+custom_binary() {
+    case "$1" in
+        ""|.make/swift-mk|./.make/swift-mk|"$BINARY") return 1 ;;
+        *) return 0 ;;
+    esac
 }
 
 main() {
@@ -379,8 +423,7 @@ main() {
         launch "${configured:-$BINARY}"
         return
     fi
-    if [[ -n "$configured" && "$configured" != .make/swift-mk \
-        && "$configured" != ./.make/swift-mk && "$configured" != "$BINARY" ]]; then
+    if custom_binary "$configured"; then
         launch "$configured"
         return
     fi

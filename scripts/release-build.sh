@@ -1,39 +1,59 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-trap 'printf "release-build: command at line %d exited %d\n" "$LINENO" "$?" >&2' ERR
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
-if [[ "$OSTYPE" != darwin* ]]; then
-    printf 'release-build: use macOS for signing and disk image creation.\n' >&2
-    exit 1
-fi
+# shellcheck source=scripts/release-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/release-common.sh"
 
-dist="${SWIFT_MK_DIST_DIR:-dist}"
-tag="${RELEASE_TAG:-dev}"
-artifact_version="${ARTIFACT_VERSION:-${tag//+/-}}"
-if [[ ! "$tag" =~ ^[A-Za-z0-9._+-]+$ ]]; then
-    echo "release-build: RELEASE_TAG has unsafe characters (want [A-Za-z0-9._+-]): $tag" >&2
-    exit 1
-fi
-if [[ ! "$artifact_version" =~ ^[A-Za-z0-9._-]+$ ]]; then
-    echo "release-build: ARTIFACT_VERSION has unsafe characters (want [A-Za-z0-9._-]): $artifact_version" >&2
-    exit 1
-fi
-engine="${SWIFT_MK_BIN:?Run make release-build with the provisioned swift-mk binary.}"
-assets=("swift-makefile-$artifact_version.tar.gz" "swift-mk-maint_darwin_arm64.dmg" "swift-mk-engine_darwin_arm64.dmg")
-mkdir -p "$dist"
+validate_build() {
+    if [[ "$OSTYPE" != darwin* ]]; then
+        die "Use macOS for signing and disk image creation."
+    fi
+    validate_tag "$TAG"
+    if [[ ! "$ARTIFACT" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        die "Set ARTIFACT_VERSION to a valid artifact version."
+    fi
+}
 
-# Dry runs exercise the macOS packaging commands without publishing a release.
-if [[ -n "${RELEASE_TRACK:-}" ]]; then
-    linux_asset=swift-mk_linux_amd64.tar.gz
-    cp "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory.}/linux-dist/$linux_asset" "$dist/$linux_asset"
-    assets+=("$linux_asset")
-fi
+include_linux() {
+    # Dry runs package only the macOS artifacts.
+    if [[ -z "${RELEASE_TRACK:-}" ]]; then
+        return
+    fi
+    local directory="${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory.}"
+    cp "$directory/linux-dist/$LINUX_ASSET" "$DIST/$LINUX_ASSET"
+    ASSETS+=("$LINUX_ASSET")
+}
 
-git archive --format tar.gz --output "$dist/${assets[0]}" HEAD
-bash scripts/test-scaffold.sh "$engine"
-"$engine" release-package --tag "$tag" --dist-dir "$dist" --signing-engine "$engine"
+main() {
+    local root
+    local -a package_args=(
+        release-package
+        --tag "$TAG"
+        --dist-dir "$DIST"
+        --signing-engine "$ENGINE"
+    )
+    root=$(capture dirname "${BASH_SOURCE[0]}")
+    cd "$root/.."
+    validate_build
+    mkdir -p "$DIST"
+    include_linux
 
-# The notarization step refreshes only the files in this list.
-bash scripts/release-checksums.sh write "$dist" "${assets[@]}"
-printf 'release-build: built %s and checksums.txt in %s for tag %s\n' "${assets[*]}" "$dist" "$tag"
+    git archive --format tar.gz --output "$DIST/${ASSETS[0]}" HEAD
+    bash scripts/test-scaffold.sh "$ENGINE"
+    "$ENGINE" "${package_args[@]}"
+
+    # The notarization step refreshes only the files in this list.
+    bash scripts/release-checksums.sh write "$DIST" "${ASSETS[@]}"
+    printf 'release-build: built %s and %s in %s for tag %s.\n' "${ASSETS[*]}" "$CHECKSUMS_FILE" "$DIST" "$TAG"
+}
+
+readonly ENGINE="${SWIFT_MK_BIN:?Run make release-build with the provisioned swift-mk binary.}"
+readonly DIST="${SWIFT_MK_DIST_DIR:-dist}"
+readonly TAG="${RELEASE_TAG:-dev}"
+readonly ARTIFACT="${ARTIFACT_VERSION:-${TAG//+/-}}"
+ASSETS=(
+    "swift-makefile-$ARTIFACT.tar.gz"
+    swift-mk-maint_darwin_arm64.dmg
+    swift-mk-engine_darwin_arm64.dmg
+)
+main
