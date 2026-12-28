@@ -222,9 +222,6 @@ swift_mk_build_from_repo() {
     local bin_dir_output
     local bin_dir_status
     local bin_path
-    local bundle_path
-    local bundle_name
-    local output_dir
     local scratch_path
     local content_key
     local -a resolve_flags
@@ -279,21 +276,10 @@ swift_mk_build_from_repo() {
         return 1
     fi
     bin_path="${bin_dir}/swift-mk"
-    output_dir="$(dirname "${output_path}")"
+    # The release tag must not identify a source-built binary.
+    rm -f "${output_path}.release-tag"
     cp "${bin_path}" "${output_path}"
     chmod +x "${output_path}"
-    # swift-mk reads its lint configs from a resource bundle in the directory of
-    # the running executable. Copy every bundle from the build directory.
-    shopt -s nullglob
-    for bundle_path in "${bin_dir}"/*.bundle; do
-        bundle_name="$(basename "${bundle_path}")"
-        if [[ -z "${bundle_name}" ]]; then
-            continue
-        fi
-        rm -rf "${output_dir:?}/${bundle_name}"
-        cp -R "${bundle_path}" "${output_dir}/${bundle_name}"
-    done
-    shopt -u nullglob
     # The kernel can kill a copied arm64 binary on launch ("Killed: 9") because
     # of a stale linker signature or a provenance xattr. Clear the xattrs and
     # sign the copy ad hoc.
@@ -341,9 +327,18 @@ swift_mk_record_field() {
         "${record_path}"
 }
 
-# Failure messages use a short, single-line excerpt instead of the full command log.
-swift_mk_stderr_sample() {
-    tr '\n' ' ' < "$1" | cut -c1-200
+swift_mk_disk_image() {
+    local log_path="$1"
+    local status
+    shift
+    if hdiutil "$@" >"${log_path}" 2>&1; then
+        return 0
+    else
+        status=$?
+        printf 'swift-mk: hdiutil %s failed (exit %d)\n' "$1" "${status}" >&2
+        cat "${log_path}" >&2
+        return "${status}"
+    fi
 }
 
 # The engine loads @rpath/libIndexStore.dylib. dyld searches beside swift-mk
@@ -393,10 +388,10 @@ swift_mk_verify_launch() {
     output_path="$1"
     tag="$2"
     launch_log=$(mktemp "${TMPDIR:-/tmp}/swift-mk-launch.XXXXXXXX")
-    "${output_path}" version >/dev/null 2>"${launch_log}" || launch_status=$?
+    "${output_path}" version >"${launch_log}" 2>&1 || launch_status=$?
     if [[ ${launch_status} -ne 0 ]]; then
         printf "swift-mk: %s from release %s failed to launch (exit %d): %s\n" \
-            "${output_path}" "${tag}" "${launch_status}" "$(swift_mk_stderr_sample "${launch_log}")" >&2
+            "${output_path}" "${tag}" "${launch_status}" "$(cat "${launch_log}")" >&2
         rm -f "${launch_log}"
         return 1
     fi
@@ -422,7 +417,7 @@ swift_mk_download_asset() {
         -o "${destination}" "${url}" 2>"${curl_log}" || curl_status=$?
     if [[ ${curl_status} -ne 0 ]]; then
         printf "swift-mk: could not download %s for release %s from %s (curl exit %d): %s\n" \
-            "${asset}" "${tag}" "${url}" "${curl_status}" "$(swift_mk_stderr_sample "${curl_log}")" >&2
+            "${asset}" "${tag}" "${url}" "${curl_status}" "$(cat "${curl_log}")" >&2
         return 1
     fi
 }
@@ -444,8 +439,6 @@ swift_mk_stage_release_engine() {
     local stage_dir
     local attach_log
     local detach_log
-    local bundle_path
-    local bundle_count
 
     work_dir="$1"
     repo="$2"
@@ -488,10 +481,10 @@ swift_mk_stage_release_engine() {
         printf "swift-mk: could not create %s\n" "${stage_dir}" >&2
         return 1
     fi
-    if ! hdiutil attach "${dmg_path}" -readonly -nobrowse -noautoopen \
-        -mountpoint "${mount_dir}" >"${attach_log}" 2>&1; then
-        printf "swift-mk: hdiutil could not mount %s for release %s from %s: %s\n" \
-            "${SWIFT_MK_ENGINE_ASSET}" "${tag}" "${dmg_url}" "$(swift_mk_stderr_sample "${attach_log}")" >&2
+    if ! swift_mk_disk_image "${attach_log}" attach "${dmg_path}" -readonly -nobrowse -noautoopen \
+        -mountpoint "${mount_dir}"; then
+        printf "swift-mk: hdiutil could not mount %s for release %s from %s\n" \
+            "${SWIFT_MK_ENGINE_ASSET}" "${tag}" "${dmg_url}" >&2
         return 1
     fi
     if ! printf "%s\n" "${mount_dir}" > "${work_dir}/mounted"; then
@@ -507,28 +500,9 @@ swift_mk_stage_release_engine() {
         printf "swift-mk: could not copy swift-mk from %s\n" "${mount_dir}" >&2
         return 1
     fi
-    bundle_count=0
-    shopt -s nullglob
-    for bundle_path in "${mount_dir}"/*.bundle; do
-        if ! cp -R "${bundle_path}" "${stage_dir}/"; then
-            printf "swift-mk: could not copy %s\n" "${bundle_path}" >&2
-            return 1
-        fi
-        bundle_count=$((bundle_count + 1))
-    done
-    shopt -u nullglob
-    if ! hdiutil detach "${mount_dir}" -quiet >"${detach_log}" 2>&1; then
-        printf "swift-mk: hdiutil could not detach %s: %s\n" \
-            "${mount_dir}" "$(swift_mk_stderr_sample "${detach_log}")" >&2
-        return 1
-    fi
+    swift_mk_disk_image "${detach_log}" detach "${mount_dir}" || return $?
     if ! rm -f "${work_dir}/mounted"; then
         printf "swift-mk: could not remove %s\n" "${work_dir}/mounted" >&2
-        return 1
-    fi
-    if [[ ${bundle_count} -eq 0 ]]; then
-        printf "swift-mk: %s for release %s from %s does not contain a *.bundle folder\n" \
-            "${SWIFT_MK_ENGINE_ASSET}" "${tag}" "${dmg_url}" >&2
         return 1
     fi
 }
@@ -541,8 +515,9 @@ swift_mk_cleanup_release_work_dir() {
     work_dir="$1"
     if [[ -f "${work_dir}/mounted" ]]; then
         mount_dir=$(cat "${work_dir}/mounted")
-        if ! hdiutil detach "${mount_dir}" -force -quiet; then
-            printf "swift-mk: hdiutil could not detach %s; detach it with hdiutil detach\n" "${mount_dir}" >&2
+        if ! swift_mk_disk_image "${work_dir}/cleanup.log" detach "${mount_dir}" -force; then
+            printf "swift-mk: run hdiutil detach \"%s\" to detach the image.\n" "${mount_dir}" >&2
+            return 1
         fi
     fi
     rm -rf "${work_dir}"
@@ -551,7 +526,7 @@ swift_mk_cleanup_release_work_dir() {
 swift_mk_install_release_tag() {
     local repo="$1"
     local tag="$2"
-    local output_path output_dir tag_path work_dir mount_dir temp_root bundle_path bundle_name
+    local output_path output_dir tag_path work_dir mount_dir temp_root
 
     output_path=$(swift_mk_output_path)
     output_dir=$(dirname "${output_path}")
@@ -578,14 +553,6 @@ swift_mk_install_release_tag() {
         return 1
     fi
     rmdir "${mount_dir}"
-
-    shopt -s nullglob
-    for bundle_path in "${work_dir}/stage"/*.bundle; do
-        bundle_name=$(basename "${bundle_path}")
-        rm -rf "${output_dir:?}/${bundle_name}"
-        mv "${bundle_path}" "${output_dir}/${bundle_name}"
-    done
-    shopt -u nullglob
 
     mv "${work_dir}/stage/swift-mk" "${output_path}"
     swift_mk_cleanup_release_work_dir "${work_dir}"
@@ -624,7 +591,7 @@ swift_mk_resolve_latest_release_tag() {
 
     if [[ ${curl_status} -ne 0 ]]; then
         printf "swift-mk: latest release lookup failed (curl exit %d) for %s: %s\n" \
-            "${curl_status}" "${url}" "$(swift_mk_stderr_sample "${curl_log}")" >&2
+            "${curl_status}" "${url}" "$(cat "${curl_log}")" >&2
         rm -f "${curl_log}"
         return 1
     fi
@@ -670,7 +637,7 @@ swift_mk_verify_release_commit() {
 
     if [[ ${ls_remote_status} -ne 0 ]]; then
         printf "swift-mk: git ls-remote failed for %s (exit %d): %s\n" \
-            "${git_remote}" "${ls_remote_status}" "$(swift_mk_stderr_sample "${ls_remote_log}")" >&2
+            "${git_remote}" "${ls_remote_status}" "$(cat "${ls_remote_log}")" >&2
         rm -f "${ls_remote_log}"
         return 1
     fi

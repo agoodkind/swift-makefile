@@ -96,6 +96,18 @@ public enum Text {
     }
   }
 
+  /// Returns the first comma-separated pattern that is not a valid regular
+  /// expression or that matches every line.
+  static func invalidPattern(in setting: String) -> String? {
+    setting.split(separator: ",")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .first { pattern in
+        guard !pattern.isEmpty else { return false }
+        guard let regex = compile(pattern) else { return true }
+        return "".contains(regex)
+      }
+  }
+
   /// Drop lines matching the pattern (grep -Ev). Empty pattern keeps all.
   public static func filterExclude(_ lines: [String], _ pattern: String) -> [String] {
     guard let regex = compile(pattern) else { return lines }

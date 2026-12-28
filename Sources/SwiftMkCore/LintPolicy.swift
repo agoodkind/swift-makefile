@@ -10,15 +10,9 @@ import Foundation
 
 // MARK: - LintSourceSet
 
-/// The owned Swift source set the hard build gate lints, discovered from the
-/// working tree rather than from caller-supplied targets.
-///
-/// The make path lints `SWIFTLINT_TARGETS` (default `Sources Tests Package.swift`),
-/// which a consumer can narrow or redirect. The hard gate must not be narrowable, so
-/// it discovers every tracked and untracked-but-not-ignored `.swift` file plus the
-/// project manifests directly from git, with a filesystem walk as the fallback when
-/// git is absent, then drops anything git ignores. It takes no roots, excludes, or
-/// file lists, so a consumer cannot shrink what the gate sees.
+/// The Swift files and project manifests in a repository: every tracked file and every
+/// untracked file that Git does not ignore. A filesystem walk replaces Git outside a
+/// Git work tree. Callers cannot narrow the set.
 public enum LintSourceSet {
   /// Project manifests linted alongside `.swift` sources.
   static let manifestNames: [String] = [
@@ -36,13 +30,11 @@ public enum LintSourceSet {
   /// Resolve the owned source set. Discovery runs against the current working
   /// directory, the same base every other gate uses, so the returned paths are
   /// working-directory-relative and feed swiftlint, swift-format, and swiftcheck
-  /// directly. Git ignore is applied last so a tracked file is never silently
-  /// dropped by a path pattern.
+  /// directly.
   public static func resolve(context: PathContext = .current()) -> [String] {
     let root = rootPath(context)
     let discovered = gitTrackedAndUntracked(root: root) ?? filesystemWalk(root: root)
-    let unique = Array(Set(discovered)).sorted()
-    return Lint.dropGitIgnored(unique)
+    return Array(Set(discovered)).sorted()
   }
 
   /// The discovery root, the context's working directory with its trailing slash
@@ -73,7 +65,12 @@ public enum LintSourceSet {
       result.stdout
       .split(separator: "\u{0}", omittingEmptySubsequences: true)
       .map(String.init)
-    return paths.filter { isSwiftOrManifest($0) }
+    // Git lists a deleted or renamed file until someone stages the change.
+    let base = URL(fileURLWithPath: root, isDirectory: true)
+    return paths.filter { path in
+      isSwiftOrManifest(path)
+        && FileManager.default.fileExists(atPath: base.appendingPathComponent(path).path)
+    }
   }
 
   // MARK: Filesystem fallback
@@ -266,27 +263,14 @@ enum LintPolicy {
 
   // MARK: swiftcheck-extra
 
-  /// Run the swiftcheck-extra analyzer over the owned source set, gating its
-  /// findings. Ignores `SWIFTCHECK_EXTRA_TARGETS`.
+  /// Run the swiftcheck-extra rules over the owned source set, gating the findings.
   static func swiftcheck(sources: [String], context: PathContext) -> Bool {
-    Output.debug("swiftcheck-extra: analyzing \(sources.count) owned source(s)")
-    guard let binary = Swiftcheck.preparedBin() else {
+    let findings: [Finding]
+    do {
+      findings = try Swiftcheck.findings(in: sources, context: context)
+    } catch {
       Output.log("swiftcheck-extra: FAILED")
-      Output.log("  analyzer binary unavailable")
-      return false
-    }
-    Capture.ensureMakeDir()
-    let raw = ".make/swiftcheck-extra.raw.out"
-    let flags = Env.words(Env.get("SWIFTCHECK_EXTRA_FLAGS"))
-    let result = Shell.run(binary, flags + sources)
-    Capture.write(result.combined, to: raw)
-    let filter = Swiftcheck.ExcludeFilter.fromEnvironment()
-    let parsedAll = Swiftcheck.parseFindings(rawPath: raw, context: context)
-    let findings = Swiftcheck.structuredFindings(rawPath: raw, filter: filter, context: context)
-    if Swiftcheck.isToolFailure(status: result.status, parsedAll: parsedAll) {
-      Output.log("swiftcheck-extra: FAILED")
-      Output.log("  analyzer exited \(result.status) with no findings")
-      Output.log(result.combined)
+      Output.log("  \(error)")
       return false
     }
     return gate(

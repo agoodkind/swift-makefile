@@ -32,14 +32,14 @@ func installCiReleaseDownloadsAndVerifiesWithoutBuilding() async throws {
       argument: "main",
       binPath: binPath,
       server: server)
-    #expect(first.status == 0, "install-ci-release failed: \(first.stderr)")
+    #expect(first.status == 0, "\(first)")
 
     let second = await runCiReleaseCommand(
       subcommand: "install-ci-release",
       argument: "main",
       binPath: binPath,
       server: server)
-    #expect(second.status == 0, "second install-ci-release failed: \(second.stderr)")
+    #expect(second.status == 0, "\(second)")
 
     let engineDownloads = server.requests().filter { $0.path == paths.engine }
     #expect(engineDownloads.count == 1)
@@ -50,12 +50,13 @@ func installCiReleaseDownloadsAndVerifiesWithoutBuilding() async throws {
       argument: nil,
       binPath: binPath,
       server: server)
-    #expect(verified.status == 0, "verify-release-bin failed: \(verified.stderr)")
+    #expect(verified.status == 0, "\(verified)")
     #expect(server.requests().count == requestCountBeforeVerify)
 
     let launched = await OffPoolWork.run {
       Shell.run(binPath, ["version"])
     }
+    #expect(launched.status == 0, "\(launched)")
     #expect(launched.stdout == "version: \(releaseTag)\n")
   }
 }
@@ -100,7 +101,7 @@ func installCiReleaseRejectsLaggingMainAndBranchRefs() async throws {
       binPath: binPath,
       server: server,
       gitRemote: gitDirectory)
-    #expect(pinnedTagSha.status == 0, "tagged sha failed: \(pinnedTagSha.stderr)")
+    #expect(pinnedTagSha.status == 0, "\(pinnedTagSha)")
     #expect(FileManager.default.isExecutableFile(atPath: binPath))
   }
 }
@@ -153,8 +154,8 @@ private func makeTaggedGitRepo(at directory: String) throws -> TaggedGitRepoComm
       ["-C", directory, "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false"] + args,
       environment: gitEnvironment)
     guard result.status == 0 else {
-      throw ReleaseEngineFixtureError.hdiutilFailed(
-        "git \(args.joined(separator: " ")): \(result.stderr)")
+      throw ReleaseEngineFixtureError.commandFailed(
+        "git \(args.joined(separator: " ")) exited \(result.status): \(result.combined)")
     }
     return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
   }

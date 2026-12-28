@@ -7,9 +7,7 @@
 # Artifacts:
 #   - swift-makefile-<artifact-version>.tar.gz  the source snapshot (unsigned)
 #   - swift-mk-maint_darwin_arm64.dmg   the signed swift-mk-maint maintenance tool
-#   - swift-mk-engine_darwin_arm64.dmg  the signed swift-mk engine and its
-#                                       *.bundle resource folders. The engine
-#                                       reads its lint configs from these folders.
+#   - swift-mk-engine_darwin_arm64.dmg  the signed swift-mk engine
 #   - checksums.txt                     sha256 digests of the source tarball
 #                                       and both dmg files.
 #

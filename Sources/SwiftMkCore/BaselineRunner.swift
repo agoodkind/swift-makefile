@@ -59,11 +59,7 @@ public enum BaselineRunner {
         context: context
       )
     case "swiftcheck-extra":
-      return captureSwiftcheckFindings(
-        rawPath: rawPath,
-        findingsPath: findingsPath,
-        context: context
-      )
+      return try Swiftcheck.capture(context: context)
     default:
       throw RunnerError.unsupportedComponent(label)
     }
@@ -98,19 +94,6 @@ public enum BaselineRunner {
   ) -> [Finding] {
     Lint.captureDeadcode(rawPath: rawPath, findingsPath: findingsPath, context: context)
     return Lint.parseDeadcodeFindings(findingsPath: findingsPath, context: context)
-  }
-
-  private static func captureSwiftcheckFindings(
-    rawPath: String,
-    findingsPath: String,
-    context: PathContext
-  ) -> [Finding] {
-    Swiftcheck.captureFindings(rawPath: rawPath, findingsPath: findingsPath, context: context)
-    return Swiftcheck.structuredFindings(
-      rawPath: rawPath,
-      filter: Swiftcheck.ExcludeFilter.fromEnvironment(),
-      context: context
-    )
   }
 
   @discardableResult
@@ -188,7 +171,6 @@ public enum BaselineRunner {
     mode: BaselineMode, context: PathContext
   ) throws -> BaselineUpdateStats? {
     guard tokenGatePassesOrReportsRefusal() else { return nil }
-    _ = Swiftcheck.resolveBin()
     let component = Component(
       label: "swiftcheck-extra",
       baselineEnv: "SWIFTCHECK_EXTRA_BASELINE",

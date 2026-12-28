@@ -105,7 +105,7 @@ enum GatedBuildHarness {
     let savedCwd = manager.currentDirectoryPath
     let saved = Environment.snapshot([
       "PATH", "SWIFT_FORMAT", "SWIFTLINT", "PERIPHERY", "OSV_SCANNER",
-      "SWIFTCHECK_EXTRA_BIN", "SWIFTCHECK_EXTRA_FLAGS", "SWIFTCHECK_EXTRA_BUILD_REPO",
+      "SWIFTCHECK_EXTRA_FLAGS",
       "FAKE_XCODEBUILD_MARKER", "FAKE_XCODEBUILD_ARGS_LOG", "FAKE_XCODEBUILD_ENV_LOG",
       "FAKE_XCODEBUILD_FAIL_SCHEME", "FAKE_XCODEBUILD_FAIL_STATUS",
       "FAKE_SWIFTLINT_FAIL", "SWIFT_MK_ROOT",
@@ -189,7 +189,6 @@ enum GatedBuildHarness {
     setenv("SWIFTLINT", "swiftlint", 1)
     setenv("PERIPHERY", "periphery", 1)
     setenv("OSV_SCANNER", "osv-scanner", 1)
-    setenv("SWIFTCHECK_EXTRA_BIN", paths.binDir + "/swiftcheck-extra", 1)
     setenv("SWIFTCHECK_EXTRA_FLAGS", "", 1)
     setenv("FAKE_XCODEBUILD_MARKER", paths.xcodebuildMarker, 1)
     setenv("FAKE_XCODEBUILD_ARGS_LOG", paths.xcodebuildArgumentsLog, 1)
@@ -280,7 +279,6 @@ enum GatedBuildHarness {
     try writeExecutable(passthrough, to: binDir + "/swift-format")
     try writeExecutable(passthrough, to: binDir + "/periphery")
     try writeExecutable(passthrough, to: binDir + "/osv-scanner")
-    try writeExecutable(passthrough, to: binDir + "/swiftcheck-extra")
     try writeExecutable(xcodebuild, to: binDir + "/xcodebuild")
   }
 

@@ -2,7 +2,7 @@
 	lint-swiftlint-baseline lint-swiftlint-baseline-prune-fixed lint-swiftlint-baseline-remove-fixed lint-swiftlint-baseline-accept-new \
 	lint-files lint-diff lint-format lint-complexity lint-complexity-baseline lint-complexity-baseline-prune-fixed lint-complexity-baseline-remove-fixed lint-complexity-baseline-accept-new fmt test analyze audit build-check check \
 	lint-deadcode lint-deadcode-baseline lint-deadcode-baseline-prune-fixed lint-deadcode-baseline-remove-fixed lint-deadcode-baseline-accept-new \
-	swiftcheck-extra swiftcheck-extra-baseline swiftcheck-extra-baseline-prune-fixed swiftcheck-extra-baseline-remove-fixed swiftcheck-extra-baseline-accept-new swiftcheck-extra-bin \
+	swiftcheck-extra swiftcheck-extra-baseline swiftcheck-extra-baseline-prune-fixed swiftcheck-extra-baseline-remove-fixed swiftcheck-extra-baseline-accept-new \
 	baseline baseline-prune-fixed baseline-remove-fixed baseline-accept-new baseline-add-new \
 	swift-mk-bin swift-mk-notice quality-guard lint-swiftlint-scope lint-swiftlint-baseline-scope lint-swiftlint-baseline-scope-accept-new \
 	swift-mk-sync update-swift-mk smoke-fetch update-consumers update-consumers-dry-run log-audit install-hooks xcode-file-header
@@ -55,7 +55,7 @@ help::
 	@printf '\n%s\n' 'Baseline maintenance (maintainer use, guarded by BASELINE_CONFIRM and BASELINE_TOKEN):'
 	@printf '  %-40s %s\n' 'baseline' 'refresh the recorded baselines'
 	@printf '\n%s\n' 'Pipeline maintenance:'
-	@printf '  %-40s %s\n' 'swift-mk-sync / update-swift-mk' 'refresh swift.mk, helper scripts, configs, modules, and swiftcheck source'
+	@printf '  %-40s %s\n' 'swift-mk-sync / update-swift-mk' 'refresh swift.mk, helper scripts, configs, and modules'
 	@printf '  %-40s %s\n' 'smoke-fetch' 'force a fetch-path smoke run'
 	@printf '  %-40s %s\n' 'update-consumers' 'refresh every opted-in consumer repo'
 	@printf '  %-40s %s\n' 'update-consumers-dry-run' 'show fleet update work without writes'
@@ -137,7 +137,7 @@ endif
 # checking required assets, or copying the stage into .make.next fails.
 # The required-asset check does not establish snapshot completeness.
 # The recipe uses find with cp -R to copy logs, build.lock, swift-mk,
-# swift-mk.key, swift-mk.release-tag, libIndexStore.dylib, *.bundle,
+# swift-mk.key, swift-mk.release-tag, libIndexStore.dylib,
 # swift-mk-build, dev, and *.log from .make into .make.next without checking
 # find's exit status.
 #
@@ -162,7 +162,7 @@ define _swift_mk_snapshot_commands
 	rm -rf .make.next .make.previous 2>>"$$stage_root/err" || { cat "$$stage_root/err" >&2 2>/dev/null || true; rm -rf "$$stage_root"; exit 1; }; \
 	mkdir -p .make.next || { rm -rf "$$stage_root"; exit 1; }; \
 	if [ -d .make ]; then \
-		find .make -mindepth 1 -maxdepth 1 \( -name logs -o -name build.lock -o -name swift-mk -o -name swift-mk.key -o -name swift-mk.release-tag -o -name libIndexStore.dylib -o -name '*.bundle' -o -name swift-mk-build -o -name dev -o -name '*.log' \) -exec cp -R {} .make.next/ \; ; \
+		find .make -mindepth 1 -maxdepth 1 \( -name logs -o -name build.lock -o -name swift-mk -o -name swift-mk.key -o -name swift-mk.release-tag -o -name libIndexStore.dylib -o -name swift-mk-build -o -name dev -o -name '*.log' \) -exec cp -R {} .make.next/ \; ; \
 	fi; \
 	if ! cp -R "$$stage_dir/." .make.next/ 2>>"$$stage_root/err"; then cat "$$stage_root/err" >&2 2>/dev/null || true; rm -rf .make.next "$$stage_root"; exit 1; fi; \
 	rm -rf "$$stage_root"; \
@@ -190,7 +190,7 @@ $(if $(wildcard $(1)),,$(error swift-makefile expected $(1); the engine snapshot
 endef
 
 # Consumer mode extracts the whole engine into .make as a flat SwiftPM package
-# containing Package.swift, Sources, scripts, and swiftcheck.
+# containing Package.swift, Sources, and scripts.
 # The build compiles that package. The snapshot includes new engine sources
 # and selected SWIFT_MK_MODULES without a per-file manifest.
 # Dev-dir mode excludes snapshot extraction when the checkout provides
@@ -539,11 +539,7 @@ SWIFT_LOG_AUDIT_CMD ?=
 SWIFT_PREFLIGHT_CHECK_CMD ?=
 SWIFT_PREFLIGHT_ENSURE_CMD ?=
 
-SWIFTCHECK_EXTRA_BIN ?=
-SWIFTCHECK_EXTRA_BUILD_REPO ?= $(call swift_mk_root_for,swiftcheck/Package.swift)/swiftcheck
-SWIFTCHECK_EXTRA_BUILD_PRODUCT ?= swiftcheck-extra
 SWIFTCHECK_EXTRA_FLAGS ?= -no_any -no_anyobject -untyped_json -force_unwrap -force_try -silent_try -silent_catch -banned_direct_output -task_detached -sleep_in_production -fatal_exit -sensitive_log_field -missing_boundary_log -ignored_cleanup_error -missing_section_mark -unrouted_build_tooling -fragile_package_path
-SWIFTCHECK_EXTRA_TARGETS ?= $(SWIFTLINT_TARGETS)
 SWIFTCHECK_EXTRA_BASELINE ?= .swiftcheck-extra-baseline.jsonl
 SWIFTCHECK_EXTRA_DEFAULT_EXCLUDE_PATHS ?=
 SWIFTCHECK_EXTRA_EXCLUDE_PATHS ?=
@@ -654,11 +650,7 @@ export SWIFT_AUDIT_EXTRA_CMD
 export SWIFT_LOG_AUDIT_CMD
 export SWIFT_PREFLIGHT_CHECK_CMD
 export SWIFT_PREFLIGHT_ENSURE_CMD
-export SWIFTCHECK_EXTRA_BIN
-export SWIFTCHECK_EXTRA_BUILD_REPO
-export SWIFTCHECK_EXTRA_BUILD_PRODUCT
 export SWIFTCHECK_EXTRA_FLAGS
-export SWIFTCHECK_EXTRA_TARGETS
 export SWIFTCHECK_EXTRA_BASELINE
 export SWIFTCHECK_EXTRA_DEFAULT_EXCLUDE_PATHS
 export SWIFTCHECK_EXTRA_EXCLUDE_PATHS
@@ -748,10 +740,10 @@ lint-complexity-baseline-remove-fixed: lint-complexity-baseline-prune-fixed
 lint-complexity-baseline-accept-new: swift-mk-bin
 	@BASELINE_UPDATE_MODE=accept-new "$(SWIFT_MK_BIN)" baseline complexity
 
-lint-files: lint-tools swiftcheck-extra-bin
+lint-files: lint-tools
 	@"$(SWIFT_MK_BIN)" lint-files
 
-lint-diff: lint-tools swiftcheck-extra-bin
+lint-diff: lint-tools
 	@"$(SWIFT_MK_BIN)" lint-diff
 
 fmt: lint-tools
@@ -772,10 +764,7 @@ analyze: lint-deadcode
 lint-deadcode: swift-mk-bin
 	@"$(SWIFT_MK_BIN)" lint-deadcode
 
-swiftcheck-extra-bin: swift-mk-bin
-	@"$(SWIFT_MK_BIN)" swiftcheck-extra-bin
-
-swiftcheck-extra: swiftcheck-extra-bin
+swiftcheck-extra: swift-mk-bin
 	@"$(SWIFT_MK_BIN)" swiftcheck-extra
 
 lint-swiftlint-baseline: swift-mk-bin

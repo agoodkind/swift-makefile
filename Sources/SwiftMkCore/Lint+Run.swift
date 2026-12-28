@@ -32,8 +32,7 @@ extension Lint {
     where Shell.sh("command -v \(tool)").status != 0 {
       Shell.run("brew", ["install", tool])
     }
-    guard Periphery.resolveBin() else { return false }
-    return Swiftcheck.resolveBin()
+    return Periphery.resolveBin()
   }
 
   // MARK: fmt

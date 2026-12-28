@@ -74,8 +74,8 @@ func sharedCachesOmittedWhenDisabled() {
 func buildBucketKeepsLocalBuildDirs() {
   let resolved = CachePaths.resolve(sampleInputs())
   for expected in [
-    ".build", "swiftcheck/.build", "Tools/.build",
-    ".make/swift-mk-build", ".make/swiftcheck/.build",
+    ".build", "Tools/.build",
+    ".make/swift-mk-build",
   ] {
     #expect(resolved.build.contains(expected), "missing \(expected)")
   }

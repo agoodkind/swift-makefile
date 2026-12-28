@@ -116,10 +116,8 @@ public enum CachePaths {
 
     var build = [
       ".build",
-      "swiftcheck/.build",
       "Tools/.build",
       ".make/swift-mk-build",
-      ".make/swiftcheck/.build",
     ]
     // The real DerivedData root, resolved from the same SWIFT_MK_DERIVED_DATA the
     // build uses, instead of the four guessed roots the shell script hardcoded.

@@ -14,13 +14,11 @@ import Testing
 
 // MARK: - ReleaseEngineTests
 
-enum ReleaseEngineTests {}
+final class ReleaseEngineTests {}
 
 let releaseTag = "26.10.99"
 private let engineAsset = "swift-mk-engine_darwin_arm64.dmg"
 private let checksumsAsset = "checksums.txt"
-private let resourceBundleName = "swift-makefile_SwiftMkCore.bundle"
-private let resourceFileName = "swiftlint.yml"
 private let indexStoreLibraryName = "libIndexStore.dylib"
 private let foundStatus = 302
 private let okStatus = 200
@@ -85,7 +83,10 @@ struct ReleasePaths {
 
 @Test
 func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
-  let fixture = try await OffPoolWork.run { try EngineDmgFixture.make() }
+  let products = Bundle(for: ReleaseEngineTests.self).bundleURL.deletingLastPathComponent()
+  let fixture = try await OffPoolWork.run {
+    try EngineDmgFixture.make(binary: products.appendingPathComponent("swift-mk"))
+  }
   defer { removeIfPresent(fixture.directory) }
 
   try await FetchServer.withServer(files: engineFiles()) { server in
@@ -101,7 +102,7 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
         "SWIFT_MK_CODELOAD_BASE": server.codeloadBase,
         "SWIFT_MK_RELEASE_BASE": server.codeloadBase,
       ])
-    #expect(helper.status == 0, "helper failed: \(helper.stderr)")
+    #expect(helper.status == 0, "\(helper)")
     #expect(
       readMakeFile(directory, ".swift-mk-release")
         == "repo=\(engineRepository)\ntag=\(releaseTag)\n")
@@ -111,35 +112,56 @@ func releaseModeInstallsTheEngineDmgWithoutBuilding() async throws {
     let swiftInvocations = (directory as NSString).appendingPathComponent("swift-invocations")
     let first = await resolveEngine(
       directory: directory, server: server, swiftInvocations: swiftInvocations)
-    #expect(first.status == 0, "resolve failed: \(first.stderr)")
+    #expect(first.status == 0, "\(first)")
 
     let second = await resolveEngine(
       directory: directory, server: server, swiftInvocations: swiftInvocations)
-    #expect(second.status == 0, "second resolve failed: \(second.stderr)")
+    #expect(second.status == 0, "\(second)")
 
     let engineDownloads = server.requests().filter { $0.path == paths.engine }
     #expect(engineDownloads.count == 1, "a recorded tag with a present binary skips the download")
     #expect(!FileManager.default.fileExists(atPath: swiftInvocations), "release mode ran swift")
 
-    let launched = await OffPoolWork.run {
-      Shell.run(makePath(directory, "swift-mk"), ["version"])
-    }
-    #expect(launched.stdout == "version: \(releaseTag)\n")
+    try await checkInstalledLint(in: directory)
     #expect(readMakeFile(directory, "swift-mk.release-tag") == "\(releaseTag)\n")
-    let bundle = try #require(
-      Bundle(url: URL(fileURLWithPath: makePath(directory, resourceBundleName))))
-    #expect(bundle.url(forResource: "swiftlint", withExtension: "yml") != nil)
-    let engine = URL(fileURLWithPath: makePath(directory, "swift-mk"))
-    let analyzer = try #require(Swiftcheck.configuredBin(engine: engine, configured: ""))
-    let flags = await OffPoolWork.run { Shell.run(analyzer, ["-flags"]) }
-    #expect(flags.status == 0)
-    #expect(flags.stdout == "version: \(releaseTag)\n")
 
     let linkTarget = try FileManager.default.destinationOfSymbolicLink(
       atPath: makePath(directory, indexStoreLibraryName))
     #expect(linkTarget.hasSuffix("/usr/lib/\(indexStoreLibraryName)"))
     #expect(FileManager.default.fileExists(atPath: linkTarget))
   }
+}
+
+private func checkInstalledLint(in directory: String) async throws {
+  let checkout = try temporaryConsumer()
+  defer { removeIfPresent(checkout) }
+  let sources = URL(fileURLWithPath: checkout).appendingPathComponent("Sources")
+  try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+  try "// MARK: - Sample\n\nstruct Sample {}\n".write(
+    to: sources.appendingPathComponent("Sample.swift"), atomically: true, encoding: .utf8)
+  let engine = makePath(directory, "swift-mk")
+  let installed = try FileManager.default.contentsOfDirectory(atPath: directory + "/.make")
+  #expect(!installed.contains { $0.hasSuffix(".bundle") })
+  let path = TestGlobalLock.withLock { ProcessInfo.processInfo.environment["PATH"] }
+  let result = try await OffPoolWork.run {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: engine)
+    process.currentDirectoryURL = URL(fileURLWithPath: checkout)
+    process.environment = [
+      "PATH": path,
+      "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "1",
+    ].compactMapValues { $0 }
+    process.arguments = ["lint-swiftlint"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return MakeResult(output: Output.decodeCapturedUTF8(data), status: process.terminationStatus)
+  }
+  #expect(result.status == 0, "lint-swiftlint exited \(result.status): \(result.output)")
+  #expect(FileManager.default.fileExists(atPath: makePath(checkout, "swiftlint.yml")))
 }
 
 @Test
@@ -182,10 +204,10 @@ func releaseModeReusesARecentReleaseWhenTheLookupFails() async throws {
     let swiftInvocations = (directory as NSString).appendingPathComponent("swift-invocations")
 
     let online = await runReleaseHelper(directory: directory, server: server)
-    #expect(online.status == 0, "helper failed: \(online.stderr)")
+    #expect(online.status == 0, "\(online)")
     let installed = await resolveEngine(
       directory: directory, server: server, swiftInvocations: swiftInvocations)
-    #expect(installed.status == 0, "resolve failed: \(installed.stderr)")
+    #expect(installed.status == 0, "\(installed)")
 
     server.setRoute(
       paths.latest, FetchRoute(status: lookupFailureStatus, headers: [:], body: []))
@@ -194,7 +216,7 @@ func releaseModeReusesARecentReleaseWhenTheLookupFails() async throws {
       "latest release lookup returned HTTP \(lookupFailureStatus) for \(lookupURL)"
 
     let offline = await runReleaseHelper(directory: directory, server: server)
-    #expect(offline.status == 0, "recent release was not reused: \(offline.stderr)")
+    #expect(offline.status == 0, "\(offline)")
     #expect(offline.stderr.contains(failedLookupReason))
     #expect(offline.stderr.contains("serving release \(releaseTag)"))
     #expect(
@@ -203,7 +225,7 @@ func releaseModeReusesARecentReleaseWhenTheLookupFails() async throws {
 
     let reused = await resolveEngine(
       directory: directory, server: server, swiftInvocations: swiftInvocations)
-    #expect(reused.status == 0, "resolve failed: \(reused.stderr)")
+    #expect(reused.status == 0, "\(reused)")
     let engineDownloads = server.requests().filter { $0.path == paths.engine }
     #expect(engineDownloads.count == 1)
 
@@ -258,7 +280,7 @@ func preHelperBootstrapInstallsTheEngineDmgOnTheFirstParse() async throws {
 
     let result = await runConsumerMake(
       directory: directory, server: server, swiftInvocations: swiftInvocations)
-    #expect(result.status == 0, "\(result.output)")
+    #expect(result.status == 0, "\(result)")
 
     #expect(
       readMakeFile(directory, ".swift-mk-release")
@@ -274,6 +296,7 @@ func preHelperBootstrapInstallsTheEngineDmgOnTheFirstParse() async throws {
     let launched = await OffPoolWork.run {
       Shell.run(makePath(directory, "swift-mk"), ["version"])
     }
+    #expect(launched.status == 0, "\(launched)")
     #expect(launched.stdout == "version: \(releaseTag)\n")
   }
 }
@@ -396,39 +419,37 @@ private func resolveEngine(
 
 // MARK: - EngineDmgFixture
 
-/// make() creates a dmg with a swift-mk shell script and one resource bundle, then
-/// returns its bytes and a checksums.txt line with the SHA-256 digest and asset name.
+/// The install test packages the engine. Other tests need only a version response.
 /// Callers use OffPoolWork because hdiutil blocks the calling thread.
 struct EngineDmgFixture {
   let directory: String
   let dmg: [UInt8]
   let checksums: String
 
-  static func make() throws -> EngineDmgFixture {
+  static func make(binary: URL? = nil) throws -> EngineDmgFixture {
     let manager = FileManager.default
     let fixtureDirectory = NSTemporaryDirectory() + "swift-mk-engine-dmg-" + UUID().uuidString
     let source = (fixtureDirectory as NSString).appendingPathComponent("source")
-    let bundle = (source as NSString).appendingPathComponent(resourceBundleName)
-    try manager.createDirectory(atPath: bundle, withIntermediateDirectories: true)
+    try manager.createDirectory(atPath: source, withIntermediateDirectories: true)
     let engine = (source as NSString).appendingPathComponent("swift-mk")
-    try fakeEngineScript.write(toFile: engine, atomically: true, encoding: .utf8)
+    if let binary {
+      try manager.copyItem(atPath: binary.path, toPath: engine)
+    } else {
+      try fakeEngineScript.write(toFile: engine, atomically: true, encoding: .utf8)
+    }
     try manager.setAttributes([.posixPermissions: writableDirectoryMode], ofItemAtPath: engine)
-    let executable = URL(fileURLWithPath: engine)
-    try ReleasePackage.stageAnalyzer(from: executable, nextTo: executable)
-    try "# swiftlint\n".write(
-      toFile: (bundle as NSString).appendingPathComponent(resourceFileName),
-      atomically: true,
-      encoding: .utf8)
 
     let dmgPath = (fixtureDirectory as NSString).appendingPathComponent(engineAsset)
     let created = Shell.run(
       "/usr/bin/hdiutil",
       [
-        "create", "-quiet", "-srcfolder", source, "-volname", "swift-mk", "-format", "UDZO",
+        "create", "-srcfolder", source, "-volname", "swift-mk", "-format", "UDZO",
         dmgPath,
       ])
     guard created.status == 0 else {
-      throw ReleaseEngineFixtureError.hdiutilFailed(created.stderr)
+      removeIfPresent(fixtureDirectory)
+      throw ReleaseEngineFixtureError.commandFailed(
+        "hdiutil create exited \(created.status): \(created.combined)")
     }
     let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: dmgPath)))
     let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
@@ -442,5 +463,5 @@ struct EngineDmgFixture {
 // MARK: - ReleaseEngineFixtureError
 
 enum ReleaseEngineFixtureError: Error {
-  case hdiutilFailed(String)
+  case commandFailed(String)
 }

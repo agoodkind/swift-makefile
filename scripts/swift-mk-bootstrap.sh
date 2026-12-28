@@ -597,7 +597,6 @@ install_from_stage() {
         if ! find "${MAKE_DIR}" -mindepth 1 -maxdepth 1 \
             \( -name logs -o -name build.lock -o -name swift-mk -o -name swift-mk.key \
                -o -name swift-mk.release-tag -o -name libIndexStore.dylib \
-               -o -name '*.bundle' \
                -o -name swift-mk-build -o -name dev -o -name .swift-mk-snapshot-ref \
                -o -name signing.xcconfig \
                -o -name swift.mk -o -name '*.log' \) -print0 \

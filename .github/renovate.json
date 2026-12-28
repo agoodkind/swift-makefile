@@ -16,9 +16,7 @@
     ".github/actions/ci-diagnostics/watchdog.sh",
     "mise.toml",
     ".config/mise/conf.d/swift-mk.toml",
-    "Sources/SwiftMkCore/Resources/mise.toml",
-    "swiftcheck/.config/mise/conf.d/swift-mk.toml",
-    "swiftcheck/Package.swift"
+    "Sources/SwiftMkCore/Resources/mise.toml"
   ],
   "customManagers": [
     {

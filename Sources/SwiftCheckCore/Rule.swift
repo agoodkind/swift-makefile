@@ -114,10 +114,6 @@ public struct Violation: Comparable, Hashable, Sendable {
   }
 }
 
-public func availableRuleNames() -> [String] {
-  Rule.allCases.map(\.rawValue)
-}
-
 public func scan(paths: [String], enabledRules: Set<Rule>) throws -> [Violation] {
   let swiftFiles = collectSwiftFiles(paths: paths.isEmpty ? ["."] : paths)
   var violations = Set<Violation>()

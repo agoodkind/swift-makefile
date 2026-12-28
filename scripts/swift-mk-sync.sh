@@ -26,7 +26,6 @@ snapshot_clear_engine() {
         ! -name swift-mk.key \
         ! -name swift-mk.release-tag \
         ! -name libIndexStore.dylib \
-        ! -name '*.bundle' \
         ! -name swift-mk-build \
         ! -name dev \
         ! -name .swift-mk-snapshot-ref \
@@ -116,23 +115,16 @@ smoke_fetch() {
     snapshot_extract
     count_output=$(find .make -type f | wc -l | tr -d " ")
     printf "smoke-fetch: %s files extracted into .make/\n" "${count_output}"
-    smoke_build_swiftcheck
+    smoke_check_package
     printf "smoke-fetch: OK (%s files extracted into .make/)\n" "${count_output}"
 }
 
-# Builds the swiftcheck package from the extracted tree. The build fails when
-# the snapshot lacks the source directory of a declared swiftcheck target.
-smoke_build_swiftcheck() {
-    local package_path=".make/swiftcheck"
-    local product="${SWIFTCHECK_EXTRA_BUILD_PRODUCT:-swiftcheck-extra}"
-
-    if [[ ! -f "${package_path}/Package.swift" ]]; then
-        printf "smoke-fetch: %s/Package.swift missing after extract\n" "${package_path}" >&2
-        exit 1
-    fi
-    printf "smoke-fetch: building %s from the extracted swiftcheck package\n" "${product}"
-    if ! swift build --package-path "${package_path}" -c release --product "${product}"; then
-        printf "smoke-fetch: building %s from %s failed; the snapshot is missing a swiftcheck source\n" "${product}" "${package_path}" >&2
+# SwiftPM fails to describe the extracted package when the snapshot lacks the
+# source directory of a declared target.
+smoke_check_package() {
+    printf "smoke-fetch: checking the extracted package\n"
+    if ! swift package --package-path .make describe --type json >/dev/null; then
+        printf "smoke-fetch: the snapshot is missing package sources\n" >&2
         exit 1
     fi
 }

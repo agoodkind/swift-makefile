@@ -296,7 +296,7 @@ runs:
         CACHE_VERSION: ${{ inputs.cache-version }}
         SWIFT_MK_CI_GATE: ${{ inputs.gate }}
         DEPENDENCY_HASH: ${{ steps.dependency-hash.outputs.value }}
-        BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'swiftcheck/Package.swift', 'swiftcheck/Package.resolved', 'project.yml', 'Makefile') }}
+        BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'project.yml', 'Makefile') }}
         EXTRA_CACHE_PATHS: ${{ inputs.extra-cache-paths }}
       run: '"${SWIFT_MK_BIN}" cache plan'
 

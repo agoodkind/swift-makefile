@@ -34,14 +34,12 @@ enum LintSourceSetTests {
 
   @Test
   static func ignoresCallerNarrowers() throws {
-    // The hard gate must not be narrowable: SWIFTLINT_TARGETS and LINT_FILES that
-    // point elsewhere do not change the discovered set.
+    // The hard gate must not be narrowable: LINT_FILES that
+    // points elsewhere does not change the discovered set.
     try withTemporaryGitRepo { root in
-      let saved = Environment.snapshot(["SWIFTLINT_TARGETS", "LINT_FILES", "SWIFT_FORMAT_TARGETS"])
+      let saved = Environment.snapshot(["LINT_FILES"])
       defer { saved.restore() }
-      setenv("SWIFTLINT_TARGETS", "/nonexistent", 1)
       setenv("LINT_FILES", "Untracked.swift", 1)
-      setenv("SWIFT_FORMAT_TARGETS", "/nonexistent", 1)
       let resolved = Set(
         LintSourceSet.resolve(context: PathContext(pwd: root + "/", cwd: root + "/")))
       #expect(resolved.contains("Sources/Tracked.swift"))

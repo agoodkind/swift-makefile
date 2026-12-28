@@ -41,6 +41,7 @@ let package = Package(
       revision: "ed1f232d33b8e03956af0f4206fbd30171a43138"),
     .package(url: "https://github.com/tuist/XcodeProj.git", "9.13.0"..<"10.0.0"),
     .package(url: "https://github.com/kylef/PathKit.git", from: "1.0.0"),
+    .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "603.0.2"),
     // Already in the graph through grpc-swift and pinned in Package.resolved.
     // Declared here so the test target can run a local HTTP server, which is
     // what makes the fetch tests exercise real conditional requests.
@@ -73,8 +74,20 @@ let package = Package(
       ]
     ),
     .target(
+      name: "SwiftCheckCore",
+      dependencies: [
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+      ]
+    ),
+    .testTarget(
+      name: "SwiftCheckCoreTests",
+      dependencies: ["SwiftCheckCore"]
+    ),
+    .target(
       name: "SwiftMkCore",
       dependencies: [
+        "SwiftCheckCore",
         "SwiftMkRenderCore",
         "SwiftMkPipe",
         .product(name: "OpenTelemetryApi", package: "opentelemetry-swift-core"),
@@ -85,15 +98,14 @@ let package = Package(
         .product(name: "XcodeProj", package: "XcodeProj"),
         .product(name: "PathKit", package: "PathKit"),
       ],
-      // The gate configs ship as engine-owned resources so CI, make, and the
-      // in-process API all materialize byte-identical configs into `.make/`,
-      // and the no-make path works on a fresh checkout that has never fetched.
+      // The compiler embeds the lint settings in the binary. swift-mk writes them
+      // into `.make/` without reading a resource folder.
       resources: [
-        .copy("Resources/swiftlint.yml"),
-        .copy("Resources/swift-format.json"),
-        .copy("Resources/periphery.yml"),
-        .copy("Resources/osv-scanner.toml"),
-        .copy("Resources/mise.toml"),
+        .embedInCode("Resources/swiftlint.yml"),
+        .embedInCode("Resources/swift-format.json"),
+        .embedInCode("Resources/periphery.yml"),
+        .embedInCode("Resources/osv-scanner.toml"),
+        .embedInCode("Resources/mise.toml"),
       ]
     ),
     .executableTarget(

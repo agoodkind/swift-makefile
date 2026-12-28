@@ -25,7 +25,7 @@ struct SwiftMk: ParsableCommand {
       LintCommand.self, LintTools.self, LintSwiftlint.self, LintFormat.self,
       LintComplexity.self, LintDeadcode.self, LintFiles.self, LintDiff.self,
       QualityGuard.self,
-      LintSwiftlintScope.self, SwiftcheckExtra.self, SwiftcheckExtraBin.self,
+      LintSwiftlintScope.self, SwiftcheckExtra.self,
       Fmt.self, TestCommand.self, Audit.self, LogAudit.self,
       BaselineCommand.self, NoticeCommand.self, Render.self, RenderBatch.self,
       XcodeFileHeader.self, BuildCheck.self, BuildCommand.self, GateToken.self,
@@ -154,14 +154,6 @@ struct SwiftcheckExtra: ParsableCommand {
   static let configuration = CommandConfiguration(commandName: "swiftcheck-extra")
 
   func run() throws { try gate(Swiftcheck.runGate) }
-}
-
-// MARK: - SwiftcheckExtraBin
-
-struct SwiftcheckExtraBin: ParsableCommand {
-  static let configuration = CommandConfiguration(commandName: "swiftcheck-extra-bin")
-
-  func run() throws { if !Swiftcheck.resolveBin() { throw ExitCode(1) } }
 }
 
 // MARK: - Fmt
