@@ -85,7 +85,7 @@ release-build:
 	@# in-process chain generation already happened, matching the build path.
 	@$(SWIFT_MK_SIGNING_PRELUDE) \
 	$(if $(strip $(SWIFT_GENERATE_CMD)),$(SWIFT_GENERATE_CMD) &&,) \
-	$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 ,)SWIFT_MK_SKIP_INLINE_GATES=1 \
+	$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 ,)\
 		"$(SWIFT_MK_BIN)" build --command "$(SWIFT_MK_RELEASE_BUILD_CMD)"
 	@if [ -z "$$(ls -A '$(SWIFT_MK_DIST_DIR)' 2>/dev/null)" ]; then \
 		echo "release-build: SWIFT_MK_RELEASE_BUILD_CMD left $(SWIFT_MK_DIST_DIR)/ empty" >&2; \

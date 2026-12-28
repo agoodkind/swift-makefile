@@ -71,7 +71,6 @@ enum VerifyStageTargetsTests {
       let environment = try consumer.engineEnvironment()
 
       #expect(environment.contains("SWIFT_MK_GENERATED=1"))
-      #expect(environment.contains("SWIFT_MK_SKIP_INLINE_GATES=1"))
     }
   }
 
@@ -182,8 +181,7 @@ enum VerifyStageTargetsTests {
             exit 0
             ;;
           build)
-            printf 'SWIFT_MK_GENERATED=%s SWIFT_MK_SKIP_INLINE_GATES=%s\\n' \\
-              "${SWIFT_MK_GENERATED:-}" "${SWIFT_MK_SKIP_INLINE_GATES:-}" \\
+            printf 'SWIFT_MK_GENERATED=%s\\n' "${SWIFT_MK_GENERATED:-}" \\
               > "${ENGINE_ENVIRONMENT_FILE}"
             eval "${SWIFT_BUILD_CMD}"
             ;;

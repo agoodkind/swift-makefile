@@ -155,8 +155,7 @@ public enum TokenGate {
     return formatter.string(from: Date())
   }
 
-  /// The slugified daily token, the value a caller passes as BYPASS_LINT or
-  /// BASELINE_TOKEN. Returns nil when the token cannot be resolved.
+  /// Resolve the daily token for baseline updates.
   public static func dailyTokenSlug() -> String? {
     guard let raw = dailyTokenRaw() else { return nil }
     return slugify(raw)

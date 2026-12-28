@@ -275,13 +275,7 @@ extension Lint {
       }
     }
     let failed = GateDisplay.runGates(title: "Lint gates", items: items)
-    if failed.isEmpty { return true }
-
-    if bypassActive() {
-      Output.log("LINT FINDINGS NON-BLOCKING via BYPASS_LINT")
-      return true
-    }
-    return false
+    return failed.isEmpty
   }
 
   /// Run one named gate in-process, mapping each canonical gate name to its
@@ -319,32 +313,13 @@ extension Lint {
     }
   }
 
-  /// Whether the lint bypass is active: BYPASS_LINT holds today's token and
-  /// BYPASS_CONFIRM is affirmative. Prints nothing, so the lint chain and the
-  /// build-check orchestrator can both consult it. BYPASS_TOKEN_CMD overrides
-  /// the native token fetch when set.
-  public static func bypassActive() -> Bool {
-    TokenGate.passesNative(
-      confirmValue: Env.get("BYPASS_CONFIRM"),
-      tokenValue: Env.get("BYPASS_LINT"),
-      tokenCommandOverride: Env.get("BYPASS_TOKEN_CMD")
-    )
-  }
-
-  /// Run the full non-test quality gate: the lint chain, then the dependency
-  /// audit, then the log audit when SWIFT_LOG_AUDIT_CMD is set. Every step runs
-  /// and prints. A valid bypass does not skip any step; it only makes a failed
-  /// run non-blocking by returning success at the end. Returns true when every
-  /// step passed, or when a valid bypass is active.
+  /// Run every quality check and fail the build if any check fails.
   @discardableResult
   public static func runBuildCheck(context: PathContext) -> Bool {
     var passed = runLint(context: context)
     passed = runAudit(context: context) && passed
     if !Env.get("SWIFT_LOG_AUDIT_CMD").isEmpty {
       passed = runLogAudit(context: context) && passed
-    }
-    if !passed, bypassActive() {
-      return true
     }
     return passed
   }

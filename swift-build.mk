@@ -137,7 +137,7 @@ verify-build: swift-mk-bin
 		if ! { \
 			$(SWIFT_MK_SIGNING_PRELUDE) \
 			$(SWIFT_MK_VERIFY_SETTINGS_CMD) \
-			$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 )SWIFT_MK_SKIP_INLINE_GATES=1 \
+			$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 )\
 				SWIFT_BUILD_CMD="$$verify_build_cmd" \
 				"$(SWIFT_MK_BIN)" build \
 				$(SWIFT_MK_POST_BUILD_SIGN_CMD) \

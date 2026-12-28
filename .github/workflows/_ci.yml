@@ -284,6 +284,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         if: ${{ needs.route-verify.outputs.run == 'true' }}
@@ -341,6 +342,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:

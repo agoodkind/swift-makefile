@@ -229,8 +229,7 @@ struct BuildCommand: ParsableCommand {
 
 // MARK: - GateToken
 
-/// Print the rotating daily token for BYPASS_LINT or BASELINE_TOKEN. Hidden: it
-/// carries the maintainer secret, so it is not advertised in help.
+/// Print the daily token for baseline updates.
 struct GateToken: ParsableCommand {
   static let configuration = CommandConfiguration(commandName: "gate-token", shouldDisplay: false)
 

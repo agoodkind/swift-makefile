@@ -111,7 +111,7 @@ enum GatedBuildHarness {
       "FAKE_SWIFTLINT_FAIL", "SWIFT_MK_ROOT",
       "SWIFT_MK_XCODE_BUILD", "SWIFT_BUILD_CMD",
       "SWIFT_MK_SIGN_TEAM", "DEVELOPMENT_TEAM", "XCODE_XCCONFIG_FILE",
-      "LINT_GATES", "LINT_FILES", "SWIFTLINT_TARGETS", "BYPASS_LINT",
+      "LINT_GATES", "LINT_FILES",
     ])
     defer {
       saved.restore()

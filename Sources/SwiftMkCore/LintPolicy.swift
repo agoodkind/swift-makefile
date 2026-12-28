@@ -387,9 +387,7 @@ extension Lint {
   /// the generation hook first so generated sources exist before discovery, then
   /// discovers the owned source set once and shares it across the file-based gates.
   ///
-  /// It never reads `LINT_GATES`, never honors `LINT_FILES`/`LINT_LINE_RANGES`/
-  /// `SWIFTLINT_TARGETS`/`SWIFT_FORMAT_TARGETS`/`SWIFTCHECK_EXTRA_TARGETS`/
-  /// `BYPASS_LINT`, and never falls back to a recursive make target for an unknown
+  /// It ignores caller filters and never runs recursive make for an unknown
   /// gate name. It keeps the deadcode-configuration env (the periphery config, the
   /// derived-data path, the index-settle and concurrency knobs) since those shape
   /// how the gate runs rather than what it covers.
