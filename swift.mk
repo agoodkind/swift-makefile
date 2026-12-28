@@ -346,20 +346,19 @@ endif
 
 SWIFTLINT ?= swiftlint
 SWIFTLINT_FLAGS ?= --config $(SWIFT_MK_SWIFTLINT_CONFIG) --reporter xcode
-SWIFTLINT_TARGETS ?= Sources Tests Package.swift
 SWIFTLINT_BASELINE ?= .swiftlint-baseline.jsonl
-# The lint runner skips untracked files (generated output and scratch files)
-# through its git-ignore filter instead of a path pattern.
-# A path pattern could silently exclude a tracked file in a matching
-# directory from linting.
-# Repositories can add explicit path patterns through SWIFTLINT_EXCLUDE_PATHS.
 SWIFTLINT_DEFAULT_EXCLUDE_PATHS ?=
 SWIFTLINT_EXCLUDE_PATHS ?=
 SWIFTLINT_BASELINE_SCOPE_PATTERN ?=
 RULE ?=
 
 SWIFT_FORMAT ?= xcrun swift-format
-SWIFT_FORMAT_TARGETS ?= $(SWIFTLINT_TARGETS)
+
+# Git supplies the files to lint. Repositories declare generated files as
+# space-separated paths. Each check reads its own comma-separated exclude patterns.
+SWIFT_MK_GENERATE_OUTPUTS ?=
+SWIFT_FORMAT_EXCLUDE_PATHS ?=
+LINT_TARGETS_EXCLUDE_PATHS ?=
 
 COMPLEXITY_RULES ?= cyclomatic_complexity,function_body_length,closure_body_length,file_length,type_body_length,function_parameter_count,large_tuple,nesting,todo
 SWIFTLINT_COMPLEXITY_BASELINE ?= .swiftlint-complexity-baseline.jsonl
@@ -567,7 +566,9 @@ export SWIFT_MK_MISE_CONFIG
 export SWIFT_MK_BUILD_CACHE
 export SWIFTLINT
 export SWIFTLINT_FLAGS
-export SWIFTLINT_TARGETS
+export SWIFT_MK_GENERATE_OUTPUTS
+export SWIFT_FORMAT_EXCLUDE_PATHS
+export LINT_TARGETS_EXCLUDE_PATHS
 export SWIFTLINT_BASELINE
 export SWIFTLINT_BASELINE_SCOPE_PATTERN
 export RULE
@@ -576,7 +577,6 @@ export SWIFT_MK_NOTICES_FILE
 export SWIFTLINT_DEFAULT_EXCLUDE_PATHS
 export SWIFTLINT_EXCLUDE_PATHS
 export SWIFT_FORMAT
-export SWIFT_FORMAT_TARGETS
 export COMPLEXITY_RULES
 export SWIFTLINT_COMPLEXITY_BASELINE
 export PERIPHERY

@@ -38,34 +38,42 @@ extension Lint {
   // MARK: fmt
 
   @discardableResult
-  public static func runFmt(context _: PathContext) -> Bool {
+  public static func runFmt(context: PathContext) -> Bool {
     Output.info("fmt: formatting sources in place")
     let formatCommand = Env.words(Env.get("SWIFT_FORMAT", "xcrun swift-format"))
     let config = Env.get("SWIFT_MK_SWIFT_FORMAT_CONFIG", ".make/swift-format.json")
-    let targets = Env.words(Env.get("SWIFT_FORMAT_TARGETS", "Sources Tests Package.swift"))
+    guard
+      let targets = LintFileList.selected(context: context)?
+        .all(excluding: "SWIFT_FORMAT_EXCLUDE_PATHS")
+    else { return false }
+    guard !targets.isEmpty else { return true }
     let arguments =
       Array(formatCommand.dropFirst())
-      + ["format", "--in-place", "--recursive", "--configuration", config] + targets
+      + ["format", "--in-place", "--configuration", config] + targets
     let result = Shell.run(formatCommand[0], arguments)
     Output.emitStandardOutput(result.combined)
     return result.status == 0
   }
 
   @discardableResult
-  public static func runFormat(context _: PathContext) -> Bool {
+  public static func runFormat(context: PathContext) -> Bool {
     Output.info("lint-format: checking formatting")
     Capture.ensureMakeDir()
     let output = ".make/lint-format.out"
     let formatCommand = Env.words(Env.get("SWIFT_FORMAT", "xcrun swift-format"))
     let config = Env.get("SWIFT_MK_SWIFT_FORMAT_CONFIG", ".make/swift-format.json")
-    let lintFiles = Env.get("LINT_FILES")
-    let targets =
-      lintFiles.isEmpty
-      ? Env.words(Env.get("SWIFT_FORMAT_TARGETS", "Sources Tests Package.swift"))
-      : Env.words(lintFiles)
+    guard
+      let targets = LintFileList.selected(context: context)?
+        .all(excluding: "SWIFT_FORMAT_EXCLUDE_PATHS")
+    else {
+      Output.log("lint-format: FAILED")
+      Baseline.recordFailedGate("lint-format")
+      return false
+    }
+    guard !targets.isEmpty else { return true }
     let arguments =
       Array(formatCommand.dropFirst())
-      + ["lint", "--strict", "--recursive", "--configuration", config] + targets
+      + ["lint", "--strict", "--configuration", config] + targets
     let result = Shell.run(formatCommand[0], arguments, environment: lintEnvironment())
     Capture.write(result.combined, to: output)
     if !result.combined.isEmpty {
@@ -249,15 +257,20 @@ extension Lint {
 
   @discardableResult
   public static func runLint(context: PathContext) -> Bool {
+    guard Env.get("LINT_FILES").isEmpty, Env.get("LINT_LINE_RANGES").isEmpty else {
+      Output.error("lint: clear LINT_FILES and LINT_LINE_RANGES or run make lint-files.")
+      return false
+    }
     Output.info("lint: running gate chain")
     guard runQualityGuard(context: context) else { return false }
     let gates = Env.words(
       Env.get(
         "LINT_GATES",
         "lint-swiftlint lint-format lint-complexity lint-deadcode swiftcheck-extra"))
+    let scan = SwiftlintScan(context: context)
     let items = gates.map { gate in
       GateItem(name: gate) {
-        runGate(named: gate, context: context)
+        runGate(named: gate, context: context, scan: scan)
       }
     }
     let failed = GateDisplay.runGates(title: "Lint gates", items: items)
@@ -275,15 +288,17 @@ extension Lint {
   /// recursive make and no env hand-off, the way go-mk's build-check runs its
   /// gates. A name outside the canonical set falls back to a recursive make
   /// target, so a consumer can still register a custom gate through LINT_GATES.
-  static func runGate(named gate: String, context: PathContext) -> Bool {
+  static func runGate(
+    named gate: String, context: PathContext, scan: SwiftlintScan
+  ) -> Bool {
     Output.debug("lint: running gate \(gate)")
     switch gate {
     case "lint-swiftlint":
-      return runSwiftlint(context: context)
+      return checkSwiftlint(context: context, scan: scan)
     case "lint-format":
       return runFormat(context: context)
     case "lint-complexity":
-      return runComplexity(context: context)
+      return checkComplexity(context: context, scan: scan)
     case "lint-deadcode":
       return runDeadcode(context: context)
     case "swiftcheck-extra":
@@ -294,6 +309,9 @@ extension Lint {
       let result = Shell.run(
         make, makeArgs + [gate], environment: ["_SWIFT_MK_PROVISIONED": "1"])
       Output.emitStandardOutput(result.combined)
+      if result.status != 0 {
+        Output.error("lint: make \(gate) exited \(result.status)")
+      }
       return result.status == 0
     }
   }
@@ -337,29 +355,47 @@ extension Lint {
 
   @discardableResult
   public static func runLintFiles(context: PathContext) -> Bool {
-    var ok = runSwiftlint(context: context)
+    let scan = SwiftlintScan(context: context)
+    var ok = checkSwiftlint(context: context, scan: scan)
     ok = runFormat(context: context) && ok
-    ok = runComplexity(context: context) && ok
+    ok = checkComplexity(context: context, scan: scan) && ok
     ok = Swiftcheck.runGate(context: context) && ok
     return ok
   }
 
   @discardableResult
   public static func runLintDiff(context: PathContext) -> Bool {
-    let staged = Shell.sh("git diff --cached --name-only --diff-filter=ACMR -- '*.swift'")
-      .stdout
-    let files = staged.split(separator: "\n").map(String.init)
+    // --relative lists paths from the working directory, which can be a nested package.
+    let stagedDiff = ["-c", "core.quotePath=false", "diff", "--cached", "--relative"]
+    let staged = Shell.run(
+      "git", stagedDiff + ["--name-only", "-z", "--diff-filter=ACMR", "--", "*.swift"])
+    let changes = Shell.run(
+      "git",
+      stagedDiff + ["--unified=0", "--src-prefix=a/", "--dst-prefix=b/", "--", "*.swift"])
+    guard staged.status == 0 else {
+      Output.error("lint-diff: git exited \(staged.status): \(staged.combined)")
+      return false
+    }
+    guard changes.status == 0 else {
+      Output.error("lint-diff: git exited \(changes.status): \(changes.combined)")
+      return false
+    }
+    let files = staged.stdout
+      .split(separator: "\u{0}")
+      .map(String.init)
+      .filter { FileManager.default.fileExists(atPath: context.pwd + $0) }
     if files.isEmpty { return true }
     Capture.ensureMakeDir()
-    let diff = Shell.sh("git diff --cached --unified=0 -- '*.swift'").stdout
-    let ranges = Capture.diffRanges(diff)
+    let ranges = Capture.diffRanges(changes.stdout)
     let rangesPath = ".make/lint-diff.ranges"
     do {
       try Text.writeLines(serializeRanges(ranges), to: rangesPath)
     } catch {
       Output.error("lint-diff: could not write ranges to \(rangesPath): \(error)")
+      return false
     }
-    setenv("LINT_FILES", files.joined(separator: " "), 1)
+    // The new line after each path keeps the spaces in a file name.
+    setenv("LINT_FILES", files.map { $0 + "\n" }.joined(), 1)
     setenv("LINT_LINE_RANGES", rangesPath, 1)
     return runLintFiles(context: context)
   }

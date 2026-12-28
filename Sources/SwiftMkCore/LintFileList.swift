@@ -24,6 +24,11 @@ struct LintFileList {
   let app: [String]
   let tests: [String]
 
+  /// Lists app and test files without the paths that match `setting`.
+  func all(excluding setting: String) -> [String] {
+    Text.filterExclude(app + tests, Text.excludePattern("", Env.get(setting)))
+  }
+
   /// Returns true when a parent folder name ends in `Tests` or the file name ends
   /// in `Tests.swift`.
   static func isTest(_ path: String) -> Bool {
@@ -64,6 +69,12 @@ struct LintFileList {
   static func dropGenerated(_ paths: [String]) -> [String] {
     let generated = Env.words(Env.get("SWIFT_MK_GENERATE_OUTPUTS")).map(normalized)
     return paths.filter { !DeadcodeCoverageCompleteness.isUnder($0, anyOf: generated) }
+  }
+
+  /// Removes findings in declared generated files.
+  static func dropGenerated(_ findings: [Finding]) -> [Finding] {
+    let kept = Set(dropGenerated(findings.map(\.file)))
+    return findings.filter { kept.contains($0.file) }
   }
 
   private static func exclusionsAreValid() -> Bool {

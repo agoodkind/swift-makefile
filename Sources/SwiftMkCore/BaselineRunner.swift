@@ -13,6 +13,7 @@ import Foundation
 /// Drive baseline updates per component. Port of `scripts/swift-mk-baseline.sh`.
 public enum BaselineRunner {
   enum RunnerError: Error, Equatable {
+    case scanFailed(String)
     case unsupportedComponent(String)
   }
 
@@ -49,9 +50,9 @@ public enum BaselineRunner {
   ) throws -> [Finding] {
     switch label {
     case "swiftlint":
-      return captureSwiftlintFindings(rawPath: rawPath, context: context)
+      return try completed(SwiftlintScan(context: context, rawPath: rawPath).style)
     case "swiftlint-complexity":
-      return captureComplexityFindings(rawPath: rawPath, context: context)
+      return try completed(SwiftlintScan(context: context, rawPath: rawPath).complexity)
     case "periphery":
       return captureDeadcodeFindings(
         rawPath: rawPath,
@@ -65,26 +66,22 @@ public enum BaselineRunner {
     }
   }
 
-  private static func captureSwiftlintFindings(
-    rawPath: String,
-    context: PathContext
-  ) -> [Finding] {
-    Lint.captureSwiftlintStructured(
-      rawPath: rawPath,
-      onlyRules: [],
-      context: context
-    )
+  /// A baseline must not accept a failure of SwiftLint itself.
+  private static func completed(_ findings: [Finding]) throws -> [Finding] {
+    if let failure = findings.first(where: SwiftlintCapture.isToolFailure) {
+      throw RunnerError.scanFailed(failure.message)
+    }
+    return findings
   }
 
-  private static func captureComplexityFindings(
-    rawPath: String,
-    context: PathContext
-  ) -> [Finding] {
-    Lint.captureSwiftlintStructured(
-      rawPath: rawPath,
-      onlyRules: Lint.complexityRules(),
-      context: context
-    )
+  private static func captureScope(
+    rule: String, rawPath: String, context: PathContext
+  ) throws -> [Finding] {
+    guard !rule.isEmpty else {
+      return try completed(SwiftlintScan(context: context, rawPath: rawPath).style)
+    }
+    return try completed(
+      Lint.captureSwiftlintStructured(rawPath: rawPath, onlyRules: [rule], context: context))
   }
 
   private static func captureDeadcodeFindings(
@@ -93,7 +90,8 @@ public enum BaselineRunner {
     context: PathContext
   ) -> [Finding] {
     Lint.captureDeadcode(rawPath: rawPath, findingsPath: findingsPath, context: context)
-    return Lint.parseDeadcodeFindings(findingsPath: findingsPath, context: context)
+    return LintFileList.dropGenerated(
+      Lint.parseDeadcodeFindings(findingsPath: findingsPath, context: context))
   }
 
   @discardableResult
@@ -122,11 +120,7 @@ public enum BaselineRunner {
   ) throws -> BaselineUpdateStats? {
     guard tokenGatePassesOrReportsRefusal() else { return nil }
     _ = Lint.runTools(context: context)
-    let component = Component(
-      label: "swiftlint-complexity",
-      baselineEnv: "SWIFTLINT_COMPLEXITY_BASELINE",
-      baselineDefault: ".swiftlint-complexity-baseline.jsonl"
-    )
+    let component = complexityComponent()
     return try writeFrom(
       component,
       capture: { raw, findings in
@@ -204,15 +198,10 @@ public enum BaselineRunner {
     guard tokenGatePassesOrReportsRefusal() else { return nil }
     _ = Lint.runTools(context: context)
     let rule = Env.get("RULE")
-    let onlyRules = rule.isEmpty ? [] : [rule]
     return try writeFrom(
-      swiftlintComponent(scope: scope),
+      scopedComponent(scope: scope, rule: rule),
       capture: { raw, _ in
-        Lint.captureSwiftlintStructured(
-          rawPath: raw,
-          onlyRules: onlyRules,
-          context: context
-        )
+        try captureScope(rule: rule, rawPath: raw, context: context)
       },
       mode: mode
     )
@@ -230,15 +219,10 @@ public enum BaselineRunner {
     }
     _ = Lint.runTools(context: context)
     let rule = Env.get("RULE")
-    let onlyRules = rule.isEmpty ? [] : [rule]
     return try writeFrom(
-      swiftlintComponent(scope: scope),
+      scopedComponent(scope: scope, rule: rule),
       capture: { raw, _ in
-        Lint.captureSwiftlintStructured(
-          rawPath: raw,
-          onlyRules: onlyRules,
-          context: context
-        )
+        try captureScope(rule: rule, rawPath: raw, context: context)
       },
       mode: .sync
     )

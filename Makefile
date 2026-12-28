@@ -30,8 +30,7 @@ ROOT_ARGS := \
 	SWIFT_TEST_CMD='swift test $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM)' \
 	SWIFT_VERIFY_BUILD_CMD='swift build $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM) --configuration release --build-tests -Xswiftc -enable-testing' \
 	SWIFT_VERIFY_TEST_CMD='swift test $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM) --configuration release --skip-build --no-parallel' \
-	SWIFT_FORMAT_TARGETS='Package.swift Sources Tests' \
-	SWIFTLINT_TARGETS='Package.swift Sources Tests' \
+	SWIFTLINT_EXCLUDE_PATHS='^\.github/actions/workflow-helper/' \
 	PERIPHERY_ARGS='scan --config .periphery.yml --exclude-tests' \
 	SWIFTCHECK_EXTRA_EXCLUDE_PATHS='^\.github/actions/workflow-helper/,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+Generate\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+TuistCache\.swift'
 
