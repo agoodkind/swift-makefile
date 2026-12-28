@@ -266,7 +266,8 @@ extension Lint {
     let gates = Env.words(
       Env.get(
         "LINT_GATES",
-        "lint-swiftlint lint-format lint-complexity lint-deadcode swiftcheck-extra"))
+        "lint-swiftlint lint-format lint-complexity lint-targets lint-deadcode "
+          + "swiftcheck-extra"))
     let scan = SwiftlintScan(context: context)
     let items = gates.map { gate in
       GateItem(name: gate) {
@@ -299,6 +300,8 @@ extension Lint {
       return runFormat(context: context)
     case "lint-complexity":
       return checkComplexity(context: context, scan: scan)
+    case "lint-targets":
+      return TargetMembership.run(context: context)
     case "lint-deadcode":
       return runDeadcode(context: context)
     case "swiftcheck-extra":

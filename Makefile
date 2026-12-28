@@ -40,7 +40,7 @@ ROOT_SWIFT_MK := $(MAKE) -f $(SWIFT_MK) $(ROOT_ARGS)
 
 .PHONY: build verify verify-build verify-test verify-quality check lint fmt test analyze audit build-check lint-tools \
 	quality-guard \
-	lint-swiftlint lint-format lint-complexity lint-deadcode swiftcheck-extra \
+	lint-swiftlint lint-format lint-complexity lint-targets lint-deadcode swiftcheck-extra \
 	lint-swiftlint-baseline lint-swiftlint-baseline-prune-fixed lint-swiftlint-baseline-remove-fixed lint-swiftlint-baseline-accept-new \
 	lint-swiftlint-scope lint-swiftlint-baseline-scope lint-swiftlint-baseline-scope-accept-new \
 	lint-complexity-baseline lint-complexity-baseline-prune-fixed lint-complexity-baseline-remove-fixed lint-complexity-baseline-accept-new \
@@ -116,6 +116,9 @@ lint-complexity-baseline-remove-fixed: lint-complexity-baseline-prune-fixed
 
 lint-complexity-baseline-accept-new:
 	$(ROOT_SWIFT_MK) lint-complexity-baseline-accept-new
+
+lint-targets:
+	$(ROOT_SWIFT_MK) lint-targets
 
 lint-deadcode:
 	$(ROOT_SWIFT_MK) lint-deadcode

@@ -182,10 +182,13 @@ public enum SwiftPM {
         "swift", arguments, environment: request.environment, timeoutSeconds: timeoutSeconds)
     }
     if result.timedOut {
-      Output.error("swiftpm: swift package describe timed out after \(Int(timeoutSeconds))s")
+      Output.error(
+        "swift package describe timed out after \(Int(timeoutSeconds))s "
+          + "(exit \(result.status)): \(result.stdout)")
       return nil
     }
     guard result.status == 0 else {
+      Output.error("swift package describe exited \(result.status): \(result.stdout)")
       return nil
     }
     return result.stdout

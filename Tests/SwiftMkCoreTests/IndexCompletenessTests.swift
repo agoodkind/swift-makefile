@@ -140,8 +140,8 @@ func indexCompletenessTargetWithNoSourcesIsOutOfScope() {
     }
 
     let workspace = root.appendingPathComponent("Fixture.xcworkspace", isDirectory: true)
-    let normalProject = root.appendingPathComponent("Normal.xcodeproj", isDirectory: true)
     let sharedPackages = root.appendingPathComponent("SharedPackages", isDirectory: true)
+    let normalProject = sharedPackages.appendingPathComponent("Normal.xcodeproj", isDirectory: true)
     let synchronizedDirectory = sharedPackages.appendingPathComponent(
       "Infrastructure", isDirectory: true)
     let synchronizedProject = synchronizedDirectory.appendingPathComponent(
@@ -164,9 +164,9 @@ func indexCompletenessTargetWithNoSourcesIsOutOfScope() {
       """
       <?xml version="1.0" encoding="UTF-8"?>
       <Workspace version = "1.0">
-        <FileRef location = "group:Normal.xcodeproj">
-        </FileRef>
         <Group location = "group:SharedPackages">
+          <FileRef location = "group:Normal.xcodeproj">
+          </FileRef>
           <FileSystemSynchronizedGroup location = "group:Infrastructure">
             <FileRef location = "group:Explicit.xcodeproj">
             </FileRef>

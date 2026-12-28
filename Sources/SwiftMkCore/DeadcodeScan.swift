@@ -550,12 +550,19 @@ struct XcodeList: Decodable {
 /// needs. `path` and `sources` are optional so a describe output without them still
 /// decodes for `parsePackageTargets`, which reads only `name`.
 struct PackageDescription: Decodable {
+  struct Dependency: Decodable {
+    let type: String
+    let path: String?
+  }
+
   struct Target: Decodable {
     let name: String
+    let type: String?
     let path: String?
     let sources: [String]?
   }
 
   let path: String?
+  let dependencies: [Dependency]?
   let targets: [Target]
 }

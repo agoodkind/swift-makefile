@@ -1,7 +1,7 @@
 .PHONY: build verify deploy install clean help run generate lint lint-tools lint-swiftlint \
 	lint-swiftlint-baseline lint-swiftlint-baseline-prune-fixed lint-swiftlint-baseline-remove-fixed lint-swiftlint-baseline-accept-new \
 	lint-files lint-diff lint-format lint-complexity lint-complexity-baseline lint-complexity-baseline-prune-fixed lint-complexity-baseline-remove-fixed lint-complexity-baseline-accept-new fmt test analyze audit build-check check \
-	lint-deadcode lint-deadcode-baseline lint-deadcode-baseline-prune-fixed lint-deadcode-baseline-remove-fixed lint-deadcode-baseline-accept-new \
+	lint-targets lint-deadcode lint-deadcode-baseline lint-deadcode-baseline-prune-fixed lint-deadcode-baseline-remove-fixed lint-deadcode-baseline-accept-new \
 	swiftcheck-extra swiftcheck-extra-baseline swiftcheck-extra-baseline-prune-fixed swiftcheck-extra-baseline-remove-fixed swiftcheck-extra-baseline-accept-new \
 	baseline baseline-prune-fixed baseline-remove-fixed baseline-accept-new baseline-add-new \
 	swift-mk-bin swift-mk-notice quality-guard lint-swiftlint-scope lint-swiftlint-baseline-scope lint-swiftlint-baseline-scope-accept-new \
@@ -50,6 +50,7 @@ help::
 	@printf '  %-40s %s\n' 'lint-swiftlint' 'SwiftLint with baseline gate'
 	@printf '  %-40s %s\n' 'lint-format' 'swift-format diff gate'
 	@printf '  %-40s %s\n' 'lint-complexity' 'SwiftLint metrics with baseline gate'
+	@printf '  %-40s %s\n' 'lint-targets' 'check that file paths and build targets agree'
 	@printf '  %-40s %s\n' 'lint-deadcode' 'Periphery with baseline gate'
 	@printf '  %-40s %s\n' 'swiftcheck-extra' 'custom SwiftSyntax analyzers with baseline gate'
 	@printf '\n%s\n' 'Baseline maintenance (maintainer use, guarded by BASELINE_CONFIRM and BASELINE_TOKEN):'
@@ -547,7 +548,7 @@ SWIFTCHECK_EXTRA_EXCLUDE_PATHS ?=
 # consumers from dropping, reordering, or substituting gates through make
 # command-line assignments. A plain `:=` assignment permits a command-line
 # `LINT_GATES=` override.
-override LINT_GATES := lint-swiftlint lint-format lint-complexity lint-deadcode swiftcheck-extra $(if $(strip $(SWIFT_LOG_AUDIT_CMD)),log-audit,)
+override LINT_GATES := lint-swiftlint lint-format lint-complexity lint-targets lint-deadcode swiftcheck-extra $(if $(strip $(SWIFT_LOG_AUDIT_CMD)),log-audit,)
 
 export SWIFT_MK_ROOT := $(CURDIR)
 export SWIFT_MK_DEV_DIR
@@ -760,6 +761,9 @@ audit: swift-mk-bin
 
 analyze: lint-deadcode
 	@if [ -n "$(strip $(SWIFT_ANALYZE_CMD))" ]; then eval "$(SWIFT_ANALYZE_CMD)"; fi
+
+lint-targets: swift-mk-bin
+	@"$(SWIFT_MK_BIN)" lint-targets
 
 lint-deadcode: swift-mk-bin
 	@"$(SWIFT_MK_BIN)" lint-deadcode

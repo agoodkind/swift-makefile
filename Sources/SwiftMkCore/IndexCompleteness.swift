@@ -215,7 +215,6 @@ public enum IndexCompleteness {
       workspace.data.children,
       parent: parent,
       containerParent: parent,
-      synchronizedParent: parent,
       into: &paths)
     return paths.filter { $0.hasSuffix(".xcodeproj") }
   }
@@ -224,7 +223,6 @@ public enum IndexCompleteness {
     _ elements: [XCWorkspaceDataElement],
     parent: String,
     containerParent: String,
-    synchronizedParent: String,
     into paths: inout [String]
   ) throws {
     for element in elements {
@@ -236,21 +234,20 @@ public enum IndexCompleteness {
             groupParent: parent,
             containerParent: containerParent))
       case .group(let group):
-        let childSynchronizedParent = resolve(
+        let directory = resolve(
           group.location,
-          groupParent: synchronizedParent,
+          groupParent: parent,
           containerParent: containerParent)
         try collectFileRefs(
           group.children,
-          parent: parent,
+          parent: directory,
           containerParent: containerParent,
-          synchronizedParent: childSynchronizedParent,
           into: &paths)
       #if canImport(XcodeProj, _version: 9.15.0)
         case .fileSystemSynchronizedGroup(let group):
           let directory = resolve(
             group.location,
-            groupParent: synchronizedParent,
+            groupParent: parent,
             containerParent: containerParent)
           var synchronizedPaths: [String] = []
           try collectSynchronizedProjects(in: directory, into: &synchronizedPaths)
@@ -258,7 +255,6 @@ public enum IndexCompleteness {
             group.children,
             parent: directory,
             containerParent: containerParent,
-            synchronizedParent: directory,
             into: &synchronizedPaths)
           var seen: Set<String> = []
           for path in synchronizedPaths where seen.insert(path).inserted {

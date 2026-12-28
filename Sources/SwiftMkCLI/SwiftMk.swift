@@ -23,7 +23,7 @@ struct SwiftMk: ParsableCommand {
     subcommands: [
       VersionCommand.self, VersionMetaCommand.self, UpdateCommand.self, VerifyReleaseCommand.self,
       LintCommand.self, LintTools.self, LintSwiftlint.self, LintFormat.self,
-      LintComplexity.self, LintDeadcode.self, LintFiles.self, LintDiff.self,
+      LintComplexity.self, LintTargets.self, LintDeadcode.self, LintFiles.self, LintDiff.self,
       QualityGuard.self,
       LintSwiftlintScope.self, SwiftcheckExtra.self,
       Fmt.self, TestCommand.self, Audit.self, LogAudit.self,
@@ -101,6 +101,14 @@ struct LintComplexity: ParsableCommand {
   static let configuration = CommandConfiguration(commandName: "lint-complexity")
 
   func run() throws { try gate(Lint.runComplexity) }
+}
+
+// MARK: - LintTargets
+
+struct LintTargets: ParsableCommand {
+  static let configuration = CommandConfiguration(commandName: "lint-targets")
+
+  func run() throws { try gate(TargetMembership.run) }
 }
 
 // MARK: - LintDeadcode

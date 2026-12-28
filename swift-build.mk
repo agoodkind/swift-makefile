@@ -165,7 +165,7 @@ verify-test: swift-mk-bin
 verify-quality: swift-mk-bin
 	@set -eu; \
 		$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 ) \
-			LINT_GATES="lint-swiftlint lint-format lint-complexity swiftcheck-extra" \
+			LINT_GATES="lint-swiftlint lint-format lint-complexity lint-targets swiftcheck-extra" \
 			"$(SWIFT_MK_BIN)" lint; \
 		"$(SWIFT_MK_BIN)" audit
 
