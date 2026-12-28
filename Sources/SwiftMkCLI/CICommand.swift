@@ -18,6 +18,8 @@ struct CICommand: ParsableCommand {
     subcommands: [
       DetectChanges.self, PlanRunner.self, WatchPoolQueue.self, CancelStrandedPoolJobs.self,
       BrewInstall.self, SigningCleanup.self, ResolveReleaseSource.self,
+      RunVerify.self, FinalizeStages.self, PublishSkipped.self, ReleaseBuild.self,
+      VerifyRelease.self,
     ])
 
   struct DetectChanges: ParsableCommand {
@@ -104,5 +106,41 @@ struct CICommand: ParsableCommand {
       Output.debug("ci: selecting the release source")
       try CIReleaseSource().run()
     }
+  }
+
+  struct RunVerify: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Run the project verification stages.")
+
+    func run() throws {
+      Output.debug("ci: starting verification")
+      try CIVerify().run()
+    }
+  }
+
+  struct FinalizeStages: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Report unfinished verification stages.")
+
+    func run() throws { try CIVerify().finalize() }
+  }
+
+  struct PublishSkipped: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Report all four stages as skipped.")
+
+    func run() throws { try CIVerify().publishSkipped() }
+  }
+
+  struct ReleaseBuild: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Build and checksum release artifacts.")
+
+    func run() throws { try CIRelease().build() }
+  }
+
+  struct VerifyRelease: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Check the published release asset.")
+
+    func run() throws { try CIRelease().verify() }
   }
 }
