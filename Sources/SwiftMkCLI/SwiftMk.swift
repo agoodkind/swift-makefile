@@ -33,7 +33,7 @@ struct SwiftMk: ParsableCommand {
       XcodeFileHeader.self, BuildCheck.self, BuildCommand.self, GateToken.self,
       BuildFreshCommand.self,
       SigningXcconfig.self, RequiredSettingsCommand.self, SigningIdentity.self, VerifySigning.self,
-      CodesignRun.self,
+      SigningImportCommand.self, CodesignRun.self,
       ReleasePackageCommand.self,
       NotarizeCommand.self,
       TraceCommand.self, ToolchainCommand.self, BuildToolingAuditCommand.self,
