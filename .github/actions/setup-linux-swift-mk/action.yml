@@ -3,7 +3,7 @@ description: Install the Linux engine or reuse the binary from this workflow run
 
 inputs:
   engine:
-    description: Use share to upload the repository build or reuse to run it in a later job.
+    description: Use share to upload the repository build, reuse to download it, or release to install the latest published Linux binary.
     required: false
     default: install
 
@@ -13,6 +13,8 @@ runs:
     - name: Install swift-mk
       if: ${{ github.repository != 'agoodkind/swift-makefile' || inputs.engine != 'reuse' }}
       shell: bash
+      env:
+        SWIFT_MK_LINUX_ENGINE: ${{ inputs.engine }}
       run: bash "${GITHUB_ACTION_PATH}/../setup-build-env/install-swift-mk.sh"
 
     - name: Share the Linux engine with later jobs

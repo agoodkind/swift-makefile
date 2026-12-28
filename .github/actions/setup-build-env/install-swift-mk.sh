@@ -18,7 +18,7 @@ select_project() {
 
 select_source() {
     unset SWIFT_MK_BIN SWIFT_MK_DEV_DIR SWIFT_MK_FORCE_REFRESH _SWIFT_MK_PROVISIONED
-    if [[ "$GITHUB_REPOSITORY" == agoodkind/swift-makefile ]]; then
+    if [[ "$GITHUB_REPOSITORY" == agoodkind/swift-makefile && "${SWIFT_MK_LINUX_ENGINE:-}" != release ]]; then
         # Release jobs check out the source commit separately from the workflow.
         export SWIFT_MK_DEV_DIR="${SWIFT_MK_CI_SOURCE:-$1}"
         # Keep SwiftPM checkouts outside the cache action's manifest scan.

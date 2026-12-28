@@ -1,0 +1,218 @@
+name: Verify
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      run:
+        type: string
+        required: true
+      project-directory:
+        type: string
+        required: true
+      xcode-version:
+        type: string
+        required: true
+      setup-target:
+        type: string
+        required: true
+      make-args:
+        type: string
+        required: true
+      brew-packages:
+        type: string
+        required: true
+      cache-profile:
+        type: string
+        required: true
+      cache-version:
+        type: string
+        required: true
+      extra-cache-paths:
+        type: string
+        required: true
+      fetch-depth:
+        type: string
+        required: true
+      import-signing-cert:
+        type: boolean
+        required: true
+      signing-identity-name:
+        type: string
+        required: true
+      apple-team-id:
+        type: string
+        required: true
+      release-dry-run:
+        type: boolean
+        required: true
+      sign-release:
+        type: boolean
+        required: true
+      notarize-pattern:
+        type: string
+        required: true
+      dist-dir:
+        type: string
+        required: true
+      timeout-minutes:
+        type: number
+        required: true
+      local-pool-capacity-url:
+        type: string
+        required: true
+    secrets:
+      APPLE_DEVELOPER_ID_P12_BASE64:
+        required: false
+      APPLE_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      APPLE_NOTARY_KEY_BASE64:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER_ID:
+        required: false
+      CAS_AUTH_TOKEN:
+        required: false
+      LOCAL_POOL_CAPACITY_TOKEN:
+        required: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  verify:
+    name: Run verification
+    if: ${{ inputs.run == 'true' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      statuses: write
+      id-token: write
+    env:
+      SWIFT_MK_CI_PROJECT: ${{ inputs.project-directory }}
+      HOMEBREW_NO_REQUIRE_TAP_TRUST: "1"
+      RELEASE_DRY_RUN: ${{ inputs.release-dry-run }}
+      SIGN_RELEASE: ${{ inputs.sign-release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
+
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
+
+      - name: Set up the Swift build environment
+        uses: ./.swift-makefile/.github/actions/setup-build-env
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          github-token: ${{ github.token }}
+          gate: verify
+          cache-profile: ${{ inputs.cache-profile }}
+          cache-version: ${{ inputs.cache-version }}
+          extra-cache-paths: ${{ inputs.extra-cache-paths }}
+          local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+
+      - name: Install Homebrew packages
+        if: ${{ inputs.brew-packages != '' }}
+        shell: bash
+        env:
+          BREW_PACKAGES: ${{ inputs.brew-packages }}
+        run: |
+          read -r -a packages <<< "$BREW_PACKAGES"
+          "${SWIFT_MK_BIN}" ci brew-install -- "${packages[@]}"
+
+      - name: Import the signing certificate
+        id: cert
+        if: ${{ inputs.import-signing-cert }}
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          IDENTITY_NAME: ${{ inputs.signing-identity-name }}
+        run: '"${SWIFT_MK_BIN}" signing-import --identity-name "$IDENTITY_NAME" >> "$GITHUB_OUTPUT"'
+
+      - name: Run verification
+        id: targets
+        env:
+          STAGE_STATE_FILE: &stage-state ${{ runner.temp }}/swift-mk-stages-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          SETUP_TARGET: ${{ inputs.setup-target }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          MAKE_ARGS: ${{ inputs.make-args }}
+          CERT_SHA1: ${{ steps.cert.outputs.identity-sha1 }}
+          CODE_SIGN_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+          TEAM_ID: ${{ inputs.apple-team-id }}
+        run: '"${SWIFT_MK_BIN}" ci run-verify'
+
+      - name: Build the signed release without publishing
+        id: release
+        if: ${{ inputs.sign-release }}
+        env:
+          BUILD_TARGET: release-build
+          ARTIFACT_VERSION: dry-run
+          NOTARIZE: ${{ inputs.notarize-pattern != '' }}
+          MAKE_ARGS: ${{ inputs.make-args }}
+          CERT_SHA1: ${{ steps.cert.outputs.identity-sha1 }}
+          CODE_SIGN_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+          TEAM_ID: ${{ inputs.apple-team-id }}
+          SWIFT_MK_DIST_DIR: ${{ github.workspace }}/${{ inputs.dist-dir }}
+          NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: '"${SWIFT_MK_BIN}" ci release-build'
+
+      - name: Restore the keychain search list
+        if: ${{ always() && steps.cert.outputs.keychain != '' }}
+        shell: bash
+        env:
+          SIGNING_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+          SEARCH_LIST: ${{ steps.cert.outputs.search-list }}
+        run: '"${SWIFT_MK_BIN}" ci signing-cleanup --keychain "$SIGNING_KEYCHAIN" --search-list "$SEARCH_LIST"'
+
+      - name: Finalize stage statuses
+        if: ${{ always() && inputs.release-dry-run && env.SWIFT_MK_BIN != '' }}
+        env:
+          STAGE_STATE_FILE: *stage-state
+          TARGETS_OUTCOME: ${{ steps.targets.outcome }}
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
+        run: '"${SWIFT_MK_BIN}" ci finalize-stages'
+
+  publish-skipped:
+    name: Report skipped stages
+    if: ${{ inputs.run == 'false' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Report unchanged inputs
+        run: echo 'Verification skipped because the project inputs did not change.'
+      - name: Check out the swift-makefile engine
+        if: ${{ inputs.release-dry-run }}
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
+      - name: Setup Linux swift-mk
+        if: ${{ inputs.release-dry-run }}
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+        with:
+          engine: reuse
+      - name: Publish skipped stage statuses
+        if: ${{ inputs.release-dry-run }}
+        run: '"${SWIFT_MK_BIN}" ci publish-skipped'

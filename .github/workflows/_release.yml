@@ -1,10 +1,11 @@
-# Reusable Swift release pipeline: source -> meta -> build -> publish -> post-publish.
-# The make layer owns build and publish logic through swift-release.mk.
 name: Release
 
 on:
   workflow_call:
     inputs:
+      project-directory:
+        type: string
+        default: "."
       runner:
         type: string
         default: xcode-27
@@ -17,18 +18,6 @@ on:
       release-on-merge:
         type: string
         default: manual
-      candidate-tag:
-        type: string
-        default: ""
-      source-sha:
-        type: string
-        default: ""
-      allow-source-sha:
-        type: boolean
-        default: false
-      candidate-asset-pattern:
-        type: string
-        default: "*.dmg"
       local-pool-capacity-url:
         type: string
         default: "https://darwin-gh-broker.silver-flare.com/capacity"
@@ -71,9 +60,6 @@ on:
       sbom-subject-path:
         type: string
         default: ""
-      install-provisioning-profile:
-        type: boolean
-        default: false
       signing-identity-name:
         type: string
         default: ""
@@ -95,15 +81,6 @@ on:
       post-publish-timeout-minutes:
         type: number
         default: 45
-      post-publish-command:
-        type: string
-        default: ""
-      post-publish-working-directory:
-        type: string
-        default: "."
-      post-publish-node-version:
-        type: string
-        default: ""
     outputs:
       release-tag:
         value: ${{ jobs.meta.outputs.release_tag }}
@@ -122,8 +99,6 @@ on:
         required: false
       APPLE_DEVELOPER_ID_P12_PASSWORD:
         required: false
-      APPLE_DEVELOPER_ID_PROFILE_BASE64:
-        required: false
       APPLE_NOTARY_KEY_BASE64:
         required: false
       APPLE_NOTARY_KEY_ID:
@@ -134,16 +109,9 @@ on:
         required: false
       LOCAL_POOL_CAPACITY_TOKEN:
         required: false
-      POST_PUBLISH_SECRET_1:
-        required: false
-      POST_PUBLISH_SECRET_2:
-        required: false
-      POST_PUBLISH_SECRET_3:
-        required: false
-      POST_PUBLISH_SECRET_4:
-        required: false
 
 env:
+  SWIFT_MK_CI_PROJECT: ${{ inputs.project-directory }}
   GH_TOKEN: ${{ github.token }}
 
 concurrency:
@@ -151,52 +119,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  source:
-    name: Resolve Release Source
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      enabled: ${{ steps.resolve.outputs.enabled }}
-      release_track: ${{ steps.resolve.outputs.release_track }}
-      source_sha: ${{ steps.resolve.outputs.source_sha }}
-      release_tag: ${{ steps.resolve.outputs.release_tag }}
-      swift_image: ${{ steps.swift.outputs.image }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .swift-makefile
-          fetch-depth: 1
-      - name: Select the Linux Swift image
-        id: swift
-        run: cat .swift-makefile/.github/swift-image.env >> "$GITHUB_OUTPUT"
-      - name: Resolve source
-        id: resolve
-        shell: bash
-        env:
-          RELEASE_TRACK: ${{ inputs.release-track }}
-          RELEASE_ON_MERGE: ${{ inputs.release-on-merge }}
-          CANDIDATE_TAG: ${{ inputs.candidate-tag }}
-          SOURCE_SHA: ${{ inputs.source-sha }}
-          ALLOW_SOURCE_SHA: ${{ inputs.allow-source-sha }}
-          CANDIDATE_ASSET_PATTERN: ${{ inputs.candidate-asset-pattern }}
-        run: bash .swift-makefile/.github/actions/resolve-release-source/resolve.sh
+  swift-image:
+    if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+    uses: ./.github/workflows/_swift-image.yml
 
-  plan-runners:
-    name: Route Release Job
-    needs: source
-    if: ${{ needs.source.outputs.enabled == 'true' }}
+  build-linux-engine:
+    name: Build Linux engine
+    if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+    needs: swift-image
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    container: ${{ needs.swift-image.outputs.image }}
     permissions:
       contents: read
-    outputs:
-      build_label: ${{ steps.plan.outputs.label }}
-      on_pool: ${{ steps.plan.outputs.on_pool }}
-      run_post_publish: ${{ steps.plan.outputs.run_post_publish }}
-      watch_post_publish: ${{ steps.plan.outputs.watch_post_publish }}
+    env:
+      SWIFT_MK_CI_PROJECT: .
+      XDG_CACHE_HOME: /tmp/swiftpm-cache
     steps:
       - name: Check out the swift-makefile engine
         uses: actions/checkout@v7
@@ -205,29 +142,105 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .swift-makefile
           fetch-depth: 1
-      - name: Route
-        id: plan
-        uses: ./.swift-makefile/.github/actions/plan-runner
+
+      - name: Cache SwiftPM dependency resolution
+        uses: actions/cache@v6
         with:
-          runner: ${{ inputs.runner }}
-          local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          local-pool-label: ${{ inputs.local-pool-label }}
-          capacity-token: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
-          smoke-asset: ${{ inputs.smoke-asset }}
-          post-publish-command: ${{ inputs.post-publish-command }}
+          path: /tmp/swiftpm-cache/org.swift.swiftpm
+          key: swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-makefile/Package.swift', '.swift-makefile/Package.resolved') }}
+          restore-keys: |
+            swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Share the Linux engine
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+        with:
+          engine: share
+
+  source:
+    name: Resolve Release Source
+    needs: [build-linux-engine]
+    if: ${{ !cancelled() && (needs.build-linux-engine.result == 'success' || needs.build-linux-engine.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    env:
+      SWIFT_MK_CI_PROJECT: .
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.resolve.outputs.enabled }}
+      release_track: ${{ steps.resolve.outputs.release_track }}
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+    steps:
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
+
+      - name: Setup Linux swift-mk
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+        with:
+          engine: reuse
+
+      - name: Resolve source
+        id: resolve
+        env:
+          RELEASE_TRACK: ${{ inputs.release-track }}
+          RELEASE_ON_MERGE: ${{ inputs.release-on-merge }}
+        run: '"${SWIFT_MK_BIN}" ci resolve-release-source'
+
+  plan-runners:
+    name: Route Release Job
+    needs: source
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.source.outputs.enabled == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      SWIFT_MK_CI_PROJECT: .
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      build_label: ${{ steps.plan.outputs.label }}
+      on_pool: ${{ steps.plan.outputs.on_pool }}
+    steps:
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swift-makefile
+          fetch-depth: 1
+
+      - name: Setup Linux swift-mk
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+        with:
+          engine: reuse
+
+      - name: Plan runner
+        id: plan
+        env:
+          HOSTED_LABEL: ${{ inputs.runner }}
+          POOL_LABEL: ${{ inputs.local-pool-label }}
+          CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
+          CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          FORCE_HOSTED: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-hosted') }}
+          FORCE_POOL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-pool') }}
+        run: '"${SWIFT_MK_BIN}" ci plan-runner'
 
   meta:
     name: Meta
     needs: source
-    if: ${{ needs.source.outputs.enabled == 'true' }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.source.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
-    container: ${{ needs.source.outputs.swift_image }}
     outputs:
-      tag: ${{ steps.normalize.outputs.release_tag }}
-      release_tag: ${{ steps.normalize.outputs.release_tag }}
+      tag: ${{ steps.meta.outputs.release_tag }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
       release_track: ${{ steps.meta.outputs.release_track }}
       source_sha: ${{ needs.source.outputs.source_sha }}
-      artifact_version: ${{ steps.normalize.outputs.artifact_version }}
+      artifact_version: ${{ steps.meta.outputs.artifact_version }}
       build_version: ${{ steps.meta.outputs.build_version }}
       marketing_version: ${{ steps.meta.outputs.marketing_version }}
     steps:
@@ -242,39 +255,59 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .swift-makefile
           fetch-depth: 1
-      - name: Trust the workspace for git
-        shell: bash
-        run: git config --global --add safe.directory '*'
-      - name: Install make
-        shell: bash
-        run: |
-          set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends make
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
+        with:
+          engine: reuse
       - name: Compute release metadata
         id: meta
         env:
           RELEASE_TRACK: ${{ needs.source.outputs.release_track }}
           RELEASE_TAG: ${{ needs.source.outputs.release_tag }}
-          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
-          SWIFT_MK_DEV_DIR: .swift-makefile
-        run: make release-meta SWIFT_MK_BIN="${SWIFT_MK_BIN}"
-      - name: Normalize release metadata
-        id: normalize
-        shell: bash
+        working-directory: ${{ inputs.project-directory }}
+        run: make release-meta
+
+  build-linux-release:
+    name: Build Linux release
+    if: ${{ github.repository == 'agoodkind/swift-makefile' && needs.source.outputs.enabled == 'true' }}
+    needs: [swift-image, source, meta]
+    runs-on: ubuntu-latest
+    container: ${{ needs.swift-image.outputs.image }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.meta.outputs.source_sha }}
+      - name: Configure Git for the container checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install Make for the archive test
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends make
+      - name: Build the Linux engine from the release commit
         env:
-          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
-          LEGACY_TAG: ${{ steps.meta.outputs.tag }}
-          ARTIFACT_VERSION: ${{ steps.meta.outputs.artifact_version }}
-        run: bash .swift-makefile/.github/actions/resolve-release-source/normalize-meta.sh
+          RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
+          RELEASE_SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+        run: bash scripts/release-linux.sh build
+      - name: Upload the Linux engine
+        uses: actions/upload-artifact@v7
+        with:
+          name: swift-mk-linux-${{ github.run_id }}
+          path: ${{ runner.temp }}/linux-dist/swift-mk_linux_amd64.tar.gz
+          if-no-files-found: error
+          overwrite: true
 
   watch-build-queue:
     name: Watch Build Queue
-    needs: [meta, plan-runners]
-    if: ${{ needs.plan-runners.outputs.on_pool == 'true' }}
+    needs: [meta, plan-runners, build-linux-release]
+    if: >-
+      ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' &&
+          (needs.build-linux-release.result == 'success' || needs.build-linux-release.result == 'skipped') &&
+          needs.plan-runners.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      SWIFT_MK_CI_PROJECT: .
     timeout-minutes: 10
     permissions:
       contents: read
@@ -287,15 +320,23 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .swift-makefile
           fetch-depth: 1
-      - name: Watch pool queue
-        uses: ./.swift-makefile/.github/actions/watch-pool-queue
+      - name: Setup Linux swift-mk
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          pool-label: ${{ inputs.local-pool-label }}
-          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+          engine: reuse
+
+      - name: Watch the pool queue
+        env:
+          POOL_LABEL: ${{ inputs.local-pool-label }}
+          TIMEOUT_SECONDS: ${{ inputs.pool-queue-timeout-seconds }}
+        run: '"${SWIFT_MK_BIN}" ci watch-pool-queue --pool-label "$POOL_LABEL" --timeout-seconds "$TIMEOUT_SECONDS"'
 
   build:
     name: Build
-    needs: [meta, plan-runners]
+    needs: [meta, plan-runners, build-linux-release]
+    if: >-
+      ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' &&
+          (needs.build-linux-release.result == 'success' || needs.build-linux-release.result == 'skipped') }}
     runs-on: ${{ needs.plan-runners.outputs.build_label }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
@@ -304,8 +345,8 @@ jobs:
       attestations: write
       artifact-metadata: write
     env:
+      SWIFT_MK_CI_SOURCE: ${{ github.workspace }}
       HAS_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' }}
-      HAS_PROFILE: ${{ secrets.APPLE_DEVELOPER_ID_PROFILE_BASE64 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
@@ -321,12 +362,6 @@ jobs:
           path: .swift-makefile
           fetch-depth: 1
 
-      - name: Install brew packages
-        if: ${{ inputs.brew-packages != '' }}
-        uses: ./.swift-makefile/.github/actions/install-brew-packages
-        with:
-          brew-packages: ${{ inputs.brew-packages }}
-
       - name: Setup Swift build env
         uses: ./.swift-makefile/.github/actions/setup-build-env
         with:
@@ -340,45 +375,82 @@ jobs:
           cache-version: ${{ inputs.cache-version }}
           extra-cache-paths: ${{ inputs.extra-cache-paths }}
 
-      - name: Install signing certificate
+      - name: Install Homebrew packages
+        if: ${{ inputs.brew-packages != '' }}
+        shell: bash
+        env:
+          BREW_PACKAGES: ${{ inputs.brew-packages }}
+        run: |
+          read -r -a packages <<< "$BREW_PACKAGES"
+          "${SWIFT_MK_BIN}" ci brew-install -- "${packages[@]}"
+
+      - name: Import the signing certificate
         id: cert
         if: ${{ env.HAS_SIGNING == 'true' }}
-        uses: ./.swift-makefile/.github/actions/import-signing-cert
-        with:
-          developer-id-p12-base64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          developer-id-p12-password: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          identity-name: ${{ inputs.signing-identity-name }}
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          IDENTITY_NAME: ${{ inputs.signing-identity-name }}
+        run: '"${SWIFT_MK_BIN}" signing-import --identity-name "$IDENTITY_NAME" >> "$GITHUB_OUTPUT"'
 
-      - name: Install provisioning profile
-        id: profile
-        if: ${{ inputs.install-provisioning-profile && env.HAS_PROFILE == 'true' }}
-        uses: ./.swift-makefile/.github/actions/install-provisioning-profile
+      - name: Download the Linux engine
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        uses: actions/download-artifact@v8
         with:
-          profile-base64: ${{ secrets.APPLE_DEVELOPER_ID_PROFILE_BASE64 }}
+          name: swift-mk-linux-${{ github.run_id }}
+          path: ${{ runner.temp }}/linux-dist
 
-      - name: Run release build
-        uses: ./.swift-makefile/.github/actions/release-build
+      - name: Build release artifacts
+        env:
+          BUILD_TARGET: ${{ inputs.build-target }}
+          RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
+          RELEASE_TRACK: ${{ needs.meta.outputs.release_track }}
+          RELEASE_SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+          ARTIFACT_VERSION: ${{ needs.meta.outputs.artifact_version }}
+          MARKETING_VERSION: ${{ needs.meta.outputs.marketing_version }}
+          CURRENT_PROJECT_VERSION: ${{ needs.meta.outputs.build_version }}
+          NOTARIZE: ${{ inputs.notarize && env.HAS_NOTARY == 'true' }}
+          MAKE_ARGS: ${{ inputs.make-args }}
+          CERT_SHA1: ${{ steps.cert.outputs.identity-sha1 }}
+          CODE_SIGN_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+          TEAM_ID: ${{ inputs.apple-team-id }}
+          SWIFT_MK_DIST_DIR: ${{ github.workspace }}/${{ inputs.dist-dir }}
+          NOTARIZE_PATTERN: ${{ inputs.notarize-pattern }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: '"${SWIFT_MK_BIN}" ci release-build'
+
+      - name: Restore the keychain search list
+        if: ${{ always() && steps.cert.outputs.keychain != '' }}
+        shell: bash
+        env:
+          SIGNING_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
+          SEARCH_LIST: ${{ steps.cert.outputs.search-list }}
+        run: '"${SWIFT_MK_BIN}" ci signing-cleanup --keychain "$SIGNING_KEYCHAIN" --search-list "$SEARCH_LIST"'
+
+      - name: Generate the software bill of materials
+        if: ${{ inputs.sbom-subject-path != '' }}
+        uses: anchore/sbom-action@v0.24.4
         with:
-          build-target: ${{ inputs.build-target }}
-          make-args: ${{ inputs.make-args }}
-          dist-dir: ${{ inputs.dist-dir }}
-          cert-sha1: ${{ steps.cert.outputs.identity-sha1 }}
-          code-sign-keychain: ${{ steps.cert.outputs.keychain }}
-          apple-team-id: ${{ inputs.apple-team-id }}
-          provisioning-profile-specifier: ${{ steps.profile.outputs.profile-specifier }}
-          release-tag: ${{ needs.meta.outputs.release_tag }}
-          release-track: ${{ needs.meta.outputs.release_track }}
-          release-source-sha: ${{ needs.meta.outputs.source_sha }}
-          artifact-version: ${{ needs.meta.outputs.artifact_version }}
-          marketing-version: ${{ needs.meta.outputs.marketing_version }}
-          current-project-version: ${{ needs.meta.outputs.build_version }}
-          notarize: ${{ inputs.notarize && env.HAS_NOTARY == 'true' }}
-          notarize-pattern: ${{ inputs.notarize-pattern }}
-          apple-notary-key-base64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          apple-notary-key-id: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          apple-notary-issuer-id: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-          sbom-subject-path: ${{ inputs.sbom-subject-path }}
-          attest: ${{ inputs.attest }}
+          path: ${{ inputs.sbom-subject-path }}
+          format: spdx-json
+          output-file: ${{ inputs.dist-dir }}/sbom-${{ needs.meta.outputs.release_tag }}.spdx.json
+          upload-artifact: false
+
+      - name: Attest provenance
+        if: ${{ inputs.attest && inputs.notarize-pattern != '' }}
+        uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: ${{ inputs.dist-dir }}/checksums.txt
+
+      - name: Attest the software bill of materials
+        if: ${{ inputs.attest && inputs.sbom-subject-path != '' && inputs.notarize-pattern != '' }}
+        uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: ${{ inputs.dist-dir }}/checksums.txt
+          sbom-path: ${{ inputs.dist-dir }}/sbom-${{ needs.meta.outputs.release_tag }}.spdx.json
 
       - uses: actions/upload-artifact@v7
         with:
@@ -389,6 +461,7 @@ jobs:
   publish:
     name: Publish
     needs: [meta, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ${{ inputs.publish-runner }}
     permissions:
       contents: write
@@ -408,24 +481,37 @@ jobs:
         with:
           name: release-dist-stapled-${{ needs.meta.outputs.tag }}
           path: ${{ inputs.dist-dir }}
+      - name: Install the released engine for a consumer
+        if: ${{ github.repository != 'agoodkind/swift-makefile' }}
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
       - name: Verify release checksums
         shell: bash
         env:
           DIST_DIR: ${{ inputs.dist-dir }}
         run: bash .swift-makefile/scripts/release-checksums.sh verify "${DIST_DIR}"
+      - name: Use the verified archive to publish the engine
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        env:
+          RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
+          RELEASE_SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+          DIST_DIR: ${{ inputs.dist-dir }}
+        run: bash scripts/release-linux.sh publish
       - name: Publish release
         env:
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
           RELEASE_TRACK: ${{ needs.meta.outputs.release_track }}
           RELEASE_SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
-          SWIFT_MK_DIST_DIR: ${{ inputs.dist-dir }}
+          SWIFT_MK_DIST_DIR: ${{ github.workspace }}/${{ inputs.dist-dir }}
+        working-directory: ${{ inputs.project-directory }}
         run: make release-publish
 
   watch-post-publish-queue:
     name: Watch Post-publish Queue
-    needs: [meta, publish, plan-runners]
-    if: ${{ needs.plan-runners.outputs.watch_post_publish == 'true' }}
+    needs: [publish, plan-runners]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.plan-runners.outputs.on_pool == 'true' && inputs.smoke-asset != '' }}
     runs-on: ubuntu-latest
+    env:
+      SWIFT_MK_CI_PROJECT: .
     timeout-minutes: 10
     permissions:
       contents: read
@@ -438,16 +524,21 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .swift-makefile
           fetch-depth: 1
-      - name: Watch pool queue
-        uses: ./.swift-makefile/.github/actions/watch-pool-queue
+      - name: Setup Linux swift-mk
+        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          pool-label: ${{ inputs.local-pool-label }}
-          timeout-seconds: ${{ inputs.pool-queue-timeout-seconds }}
+          engine: reuse
+
+      - name: Watch the pool queue
+        env:
+          POOL_LABEL: ${{ inputs.local-pool-label }}
+          TIMEOUT_SECONDS: ${{ inputs.pool-queue-timeout-seconds }}
+        run: '"${SWIFT_MK_BIN}" ci watch-pool-queue --pool-label "$POOL_LABEL" --timeout-seconds "$TIMEOUT_SECONDS"'
 
   post-publish:
     name: Post-publish
     needs: [meta, publish, plan-runners]
-    if: ${{ needs.plan-runners.outputs.run_post_publish == 'true' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.smoke-asset != '' }}
     runs-on: ${{ needs.plan-runners.outputs.build_label }}
     timeout-minutes: ${{ inputs.post-publish-timeout-minutes }}
     permissions:
@@ -479,7 +570,6 @@ jobs:
           extra-cache-paths: ${{ inputs.extra-cache-paths }}
 
       - name: Verify published release
-        if: ${{ inputs.smoke-asset != '' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -489,25 +579,4 @@ jobs:
           ARTIFACT_VERSION: ${{ needs.meta.outputs.artifact_version }}
           RELEASE_BINARY: ${{ inputs.smoke-binary }}
           RELEASE_TEAM_ID: ${{ inputs.apple-team-id }}
-        run: swift .swift-makefile/.github/actions/workflow-helper/workflow-helper.swift verify-published-release
-
-      - uses: actions/setup-node@v7
-        if: ${{ inputs.post-publish-command != '' && inputs.post-publish-node-version != '' }}
-        with:
-          node-version: ${{ inputs.post-publish-node-version }}
-
-      - name: Run the consumer's post-publish command
-        if: ${{ inputs.post-publish-command != '' }}
-        shell: bash
-        working-directory: ${{ inputs.post-publish-working-directory }}
-        env:
-          POST_PUBLISH_SECRET_1: ${{ secrets.POST_PUBLISH_SECRET_1 }}
-          POST_PUBLISH_SECRET_2: ${{ secrets.POST_PUBLISH_SECRET_2 }}
-          POST_PUBLISH_SECRET_3: ${{ secrets.POST_PUBLISH_SECRET_3 }}
-          POST_PUBLISH_SECRET_4: ${{ secrets.POST_PUBLISH_SECRET_4 }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
-          RELEASE_TRACK: ${{ needs.meta.outputs.release_track }}
-          POST_PUBLISH_COMMAND: ${{ inputs.post-publish-command }}
-        run: bash -eo pipefail -c "${POST_PUBLISH_COMMAND}"
+        run: '"${SWIFT_MK_BIN}" ci verify-release'
