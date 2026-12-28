@@ -108,6 +108,8 @@ let package = Package(
         .embedInCode("Resources/mise.toml"),
         .embedInCode("Resources/pre-commit.sh"),
         .embedInCode("Resources/help.txt"),
+        .embedInCode("Resources/swift.mk"),
+        .embedInCode("Resources/makecontract-stop.mk"),
       ]
     ),
     .executableTarget(

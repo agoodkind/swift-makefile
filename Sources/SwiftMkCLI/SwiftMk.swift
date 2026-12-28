@@ -21,7 +21,8 @@ struct SwiftMk: ParsableCommand {
     abstract: "swift-makefile tooling: lint, baseline, gate, and notices.",
     version: ReleaseVersion.current,
     subcommands: [
-      MakeCommand.self,
+      MakeCommand.self, ProvisionBundleCommand.self, BuildInputsCommand.self,
+      ValidateMakeCommand.self,
       VersionCommand.self, VersionMetaCommand.self, UpdateCommand.self, VerifyReleaseCommand.self,
       LintCommand.self, LintTools.self, LintSwiftlint.self, LintFormat.self,
       LintComplexity.self, LintTargets.self, LintDeadcode.self, LintFiles.self, LintDiff.self,

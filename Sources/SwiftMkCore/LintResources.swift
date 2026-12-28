@@ -53,6 +53,8 @@ public enum LintResources {
   public static func embedded(_ name: String) -> Data? {
     if name == "pre-commit.sh" { return Data(PackageResources.pre_commit_sh) }
     if name == "help.txt" { return Data(PackageResources.help_txt) }
+    if name == "swift.mk" { return Data(PackageResources.swift_mk) }
+    if name == "makecontract-stop.mk" { return Data(PackageResources.makecontract_stop_mk) }
     return resources.first { $0.name == name }.map { Data($0.bytes) }
   }
 
