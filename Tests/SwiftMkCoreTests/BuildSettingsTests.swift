@@ -41,6 +41,13 @@ enum BuildSettingsTests {
     }
   }
 
+  @Test
+  static func explicitProjectWithoutASchemeEnablesXcodeCoverage() {
+    let resolved = BuildSettings.resolve(
+      environment: ["SWIFT_XCODE_PROJECT": "SMCFanApp.xcodeproj"], toolchain: current)
+    #expect(resolved["SWIFT_MK_XCODE_BUILD"] == "1")
+  }
+
   /// These five consumers use the shared cache and keep build output in their own checkouts.
   @Test
   static func resolvesConsumerSettings() {

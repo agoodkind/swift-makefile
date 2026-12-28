@@ -230,15 +230,22 @@ public enum Lint {
       Capture.write("", to: findingsPath)
       return nil
     }
-    Output.log(DeadcodeScan.packageScanLabel)
-    let args = peripheryPackageScanArguments()
-    // periphery builds the package and must share BuildLock with other builds.
-    let result = BuildLock.withLock {
-      Shell.runForwardingAndCapturing(
-        periphery, args, environment: lintEnvironment())
+    if FileManager.default.fileExists(atPath: "Package.swift")
+      || !DeadcodeScan.xcodeScanEnabled(Env.get("SWIFT_MK_XCODE_BUILD"))
+    {
+      Output.log(DeadcodeScan.packageScanLabel)
+      let args = peripheryPackageScanArguments()
+      // periphery builds the package and must share BuildLock with other builds.
+      let result = BuildLock.withLock {
+        Shell.runForwardingAndCapturing(
+          periphery, args, environment: lintEnvironment())
+      }
+      GateStatus.last = result.status
+      Capture.write(DeadcodeScan.packageScanLabel + "\n" + result.combined, to: rawPath)
+    } else {
+      GateStatus.last = 0
+      Capture.write("", to: rawPath)
     }
-    GateStatus.last = result.status
-    Capture.write(DeadcodeScan.packageScanLabel + "\n" + result.combined, to: rawPath)
     let indexStore = DeadcodeScan.appendXcodeFindings(rawPath: rawPath)
     Capture.extractFindings(
       rawPath: rawPath,

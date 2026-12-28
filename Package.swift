@@ -109,6 +109,13 @@ let package = Package(
         .embedInCode("Resources/pre-commit.sh"),
         .embedInCode("Resources/help.txt"),
         .embedInCode("Resources/swift.mk"),
+        .embedInCode("../../bootstrap.mk"),
+        .embedInCode("Resources/scaffold/Makefile.tmpl"),
+        .embedInCode("Resources/scaffold/agents.md"),
+        .embedInCode("Resources/scaffold/gitignore.tmpl"),
+        .embedInCode("Resources/scaffold/local.xcconfig.example"),
+        .embedInCode("Resources/scaffold/ci.yml"),
+        .embedInCode("Resources/scaffold/release.yml"),
         .embedInCode("Resources/makecontract-stop.mk"),
       ]
     ),

@@ -1,0 +1,30 @@
+//
+//  Project.swift
+//  ScaffoldSample
+//
+//  Created by Alexander Goodkind <alex@goodkind.io> on 2026-12-27.
+//  Copyright © 2026, all rights reserved.
+//
+
+import ProjectDescription
+
+// MARK: - Project
+
+let project = Project(
+  name: "ScaffoldSample",
+  settings: .settings(base: [
+    "CODE_SIGNING_ALLOWED": "NO",
+    "SWIFT_VERSION": "6.0",
+  ]),
+  targets: [
+    .target(
+      name: "ScaffoldSample",
+      destinations: .macOS,
+      product: .app,
+      bundleId: "org.example.ScaffoldSample",
+      deploymentTargets: .macOS("15.0"),
+      infoPlist: .default,
+      sources: ["Sources/**"]
+    )
+  ]
+)

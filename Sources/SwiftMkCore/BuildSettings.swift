@@ -199,9 +199,14 @@ public enum BuildSettings {
     let build = "SWIFT_BUILD_CMD"
     let test = "SWIFT_TEST_CMD"
     let generate = "SWIFT_GENERATE_CMD"
+    let containerKeys = ["SWIFT_XCODE_PROJECT", "SWIFT_XCODE_WORKSPACE"]
+    if !scheme.isEmpty || containerKeys.contains(where: { settings[$0] != nil }) {
+      settings["SWIFT_MK_XCODE_BUILD"] = "1"
+    }
     if !scheme.isEmpty {
-      let flag = "--generator " + Build.shellQuoted(generator)
-      let container = generator == "xcodegen" ? "project" : "workspace"
+      let driver = generator == "xcode" ? "xcodegen" : generator
+      let flag = "--generator " + Build.shellQuoted(driver)
+      let container = driver == "xcodegen" ? "project" : "workspace"
       let path = settings["SWIFT_XCODE_" + container.uppercased()] ?? ""
       let project = "\(flag) --\(container) \(Build.shellQuoted(path))"
       let options = "\(project) --scheme \(Build.shellQuoted(scheme)) --configuration"
@@ -210,8 +215,10 @@ public enum BuildSettings {
       if settings["SWIFT_XCODE_ALLOW_PROVISIONING_UPDATES"] == "1" {
         arguments += " --allow-provisioning-updates"
       }
-      settings[generate] =
-        settings[generate] ?? "\(tool) install \(flag) && \(tool) generate \(flag)"
+      if generator != "xcode" {
+        settings[generate] =
+          settings[generate] ?? "\(tool) install \(flag) && \(tool) generate \(flag)"
+      }
       if settings[test] == nil, settings["SWIFT_TEST_MODE"] != "spm" {
         settings[test] = "\(tool) test \(options) Debug \(arguments)"
       }

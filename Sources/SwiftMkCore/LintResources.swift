@@ -49,12 +49,23 @@ public enum LintResources {
 
   // MARK: Embedded bytes
 
+  private static let assets: [String: [UInt8]] = [
+    "pre-commit.sh": PackageResources.pre_commit_sh,
+    "help.txt": PackageResources.help_txt,
+    "swift.mk": PackageResources.swift_mk,
+    "makecontract-stop.mk": PackageResources.makecontract_stop_mk,
+    "bootstrap.mk": PackageResources.bootstrap_mk,
+    "scaffold/Makefile.tmpl": PackageResources.Makefile_tmpl,
+    "scaffold/agents.md": PackageResources.agents_md,
+    "scaffold/gitignore.tmpl": PackageResources.gitignore_tmpl,
+    "scaffold/local.xcconfig.example": PackageResources.local_xcconfig_example,
+    "scaffold/ci.yml": PackageResources.ci_yml,
+    "scaffold/release.yml": PackageResources.release_yml,
+  ]
+
   /// Returns the contents of a file that the compiler embedded in the binary.
   public static func embedded(_ name: String) -> Data? {
-    if name == "pre-commit.sh" { return Data(PackageResources.pre_commit_sh) }
-    if name == "help.txt" { return Data(PackageResources.help_txt) }
-    if name == "swift.mk" { return Data(PackageResources.swift_mk) }
-    if name == "makecontract-stop.mk" { return Data(PackageResources.makecontract_stop_mk) }
+    if let asset = assets[name] { return Data(asset) }
     return resources.first { $0.name == name }.map { Data($0.bytes) }
   }
 

@@ -59,6 +59,7 @@ jobs:
     with:
       release-track: ${{ inputs.release-track }}
       release-on-merge: stable
+      brew-packages: xcodegen swiftlint osv-scanner
       candidate-tag: ${{ inputs.candidate-tag }}
       source-sha: ${{ inputs.source-sha }}
       allow-source-sha: ${{ inputs.allow-source-sha == true }}

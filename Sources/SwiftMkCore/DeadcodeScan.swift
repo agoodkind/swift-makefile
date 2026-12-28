@@ -358,6 +358,7 @@ enum DeadcodeScan {
   /// Swift package target names from `swift package describe --type json`, used to
   /// drop package targets from the Xcode scan since the package scan owns them.
   static func packageTargetNames() -> Set<String> {
+    guard FileManager.default.fileExists(atPath: "Package.swift") else { return [] }
     Output.debug("deadcode: reading swift package targets")
     guard let json = SwiftPM.describePackageJSON() else {
       Output.debug("deadcode: swift package describe failed; no package targets to exclude")

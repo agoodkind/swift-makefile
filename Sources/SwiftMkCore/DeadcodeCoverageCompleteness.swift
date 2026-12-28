@@ -135,7 +135,9 @@ enum DeadcodeCoverageCompleteness {
   /// unscanned without resolving each one.
   static func packageCoveredFiles(context: PathContext, owned: Set<String>) -> Set<String> {
     var covered: Set<String> = []
-    if let json = SwiftPM.describePackageJSON() {
+    if FileManager.default.fileExists(atPath: context.pwd + "Package.swift"),
+      let json = SwiftPM.describePackageJSON()
+    {
       covered.formUnion(packageSourceFiles(json: json))
     }
     let nestedRoots = nestedPackageRoots(context: context)

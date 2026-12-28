@@ -71,6 +71,7 @@ git archive --format tar.gz --output "$dist/swift-makefile-$artifact_version.tar
 # both dmg files in the dist folder. It signs them when a signing identity resolves.
 SWIFT_MK_ROOT="$engine_root" SWIFT_MK_BUILD_REPO="$engine_repo" bash scripts/swift-mk-build.sh resolve
 engine="$(SWIFT_MK_ROOT="$engine_root" bash scripts/swift-mk-build.sh path)"
+bash scripts/test-scaffold.sh "$engine"
 "$engine" release-package --tag "$tag" --dist-dir "$dist" --signing-engine "$engine"
 
 # 3. Write checksums.txt for the source tarball and both dmg files.

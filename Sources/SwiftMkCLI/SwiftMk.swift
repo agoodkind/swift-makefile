@@ -22,7 +22,7 @@ struct SwiftMk: ParsableCommand {
     version: ReleaseVersion.current,
     subcommands: [
       MakeCommand.self, ProvisionBundleCommand.self, BuildInputsCommand.self,
-      ValidateMakeCommand.self,
+      ValidateMakeCommand.self, ScaffoldCommand.self,
       VersionCommand.self, VersionMetaCommand.self, UpdateCommand.self, VerifyReleaseCommand.self,
       LintCommand.self, LintTools.self, LintSwiftlint.self, LintFormat.self,
       LintComplexity.self, LintTargets.self, LintDeadcode.self, LintFiles.self, LintDiff.self,

@@ -1,0 +1,18 @@
+//
+//  Sample.swift
+//  ScaffoldSample
+//
+//  Created by Alexander Goodkind <alex@goodkind.io> on 2026-12-27.
+//  Copyright © 2026, all rights reserved.
+//
+
+import Foundation
+
+// MARK: - Sample
+
+@main
+enum Sample {
+  static func main() {
+    FileHandle.standardOutput.write(Data("ScaffoldSample\n".utf8))
+  }
+}
