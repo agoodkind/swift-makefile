@@ -37,7 +37,7 @@ struct SwiftMk: ParsableCommand {
       ReleasePackageCommand.self,
       NotarizeCommand.self,
       TraceCommand.self, ToolchainCommand.self, BuildToolingAuditCommand.self,
-      CacheCommand.self, CiChangedCommand.self, WaitForDownstackCommand.self,
+      CacheCommand.self, CICommand.self, CiChangedCommand.self, WaitForDownstackCommand.self,
     ]
   )
 }
