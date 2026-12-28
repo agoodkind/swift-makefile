@@ -1,202 +1,22 @@
-# swift-makefile's own Makefile. This repo runs its shared Swift targets on itself.
+# Use this checkout for engine development. CI supplies its own verified binary.
+SWIFT_MK_DEV_DIR := $(CURDIR)
+SWIFT_MK_RELEASE_BUILD_CMD := bash scripts/release-build.sh
 
-SWIFT_MK := swift.mk
-
-# One run trace for every delegated make.
-ifeq ($(strip $(TRACEPARENT)),)
-SWIFT_MK_TRACE_RESULT := $(shell bash scripts/swift-mk-trace.sh)
-ifeq ($(word 1,$(SWIFT_MK_TRACE_RESULT)),ok)
-TRACEPARENT := $(word 2,$(SWIFT_MK_TRACE_RESULT))
-TRACE_ID := $(word 3,$(SWIFT_MK_TRACE_RESULT))
-SPAN_ID := $(word 4,$(SWIFT_MK_TRACE_RESULT))
-SWIFT_MK_TRACE_ID := $(TRACE_ID)
-SWIFT_MK_SPAN_ID := $(SPAN_ID)
+# Keep the macOS lockfile fixed. Native SwiftPM supports the compiler cache in this build.
+SWIFT_FLAGS := --build-system native
+ifeq ($(shell uname -s),Darwin)
+SWIFT_FLAGS += --disable-automatic-resolution
 endif
-endif
-export TRACEPARENT TRACE_ID SPAN_ID SWIFT_MK_TRACE_ID SWIFT_MK_SPAN_ID
+SWIFT_BUILD_CMD := swift build $(SWIFT_FLAGS) --product swift-mk
+SWIFT_TEST_CMD := swift test $(SWIFT_FLAGS) --no-parallel
+SWIFT_VERIFY_BUILD_CMD := swift build $(SWIFT_FLAGS) --configuration release --build-tests -Xswiftc -enable-testing
+SWIFT_VERIFY_TEST_CMD := swift test $(SWIFT_FLAGS) --configuration release --skip-build --no-parallel
+SWIFT_MK_BUILD_PRODUCTS := .build/debug/swift-mk
 
-# On Darwin, refuse to rewrite the committed macOS lockfile during build and test.
-SWIFT_MK_DISABLE_AUTO_RESOLVE := $(shell test "$(shell uname -s)" = Darwin && printf '%s' '--disable-automatic-resolution')
-
-# The default Swift Build backend reports a missing SDK stat cache when
-# compilation caching is enabled. The native backend completes the same cached builds.
-SWIFT_MK_BUILD_SYSTEM := --build-system native
-
-ROOT_ARGS := \
-	SWIFT_MK_DEV_DIR='$(CURDIR)' \
-	SWIFT_MK_MODULES='swift-build.mk swift-release.mk' \
-	SWIFT_MK_RELEASE_BUILD_CMD='bash scripts/release-build.sh' \
-	SWIFT_BUILD_CMD='swift build $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM) --product swift-mk-render' \
-	SWIFT_TEST_CMD='swift test $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM)' \
-	SWIFT_VERIFY_BUILD_CMD='swift build $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM) --configuration release --build-tests -Xswiftc -enable-testing' \
-	SWIFT_VERIFY_TEST_CMD='swift test $(SWIFT_MK_DISABLE_AUTO_RESOLVE) $(SWIFT_MK_BUILD_SYSTEM) --configuration release --skip-build --no-parallel' \
-	SWIFTLINT_EXCLUDE_PATHS='^\.github/actions/workflow-helper/' \
-	PERIPHERY_ARGS='scan --config .periphery.yml --exclude-tests' \
-	SWIFTCHECK_EXTRA_EXCLUDE_PATHS='^\.github/actions/workflow-helper/,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+Generate\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+TuistCache\.swift'
-
-ROOT_SWIFT_MK := $(MAKE) -f $(SWIFT_MK) $(ROOT_ARGS)
+SWIFTCHECK_EXTRA_EXCLUDE_PATHS := unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+Generate\.swift,unrouted_build_tooling:Sources/SwiftMkCore/Toolchain\+TuistCache\.swift
+PERIPHERY_ARGS := scan --config .periphery.yml --exclude-tests
 
 .DEFAULT_GOAL := check
+include bootstrap.mk
 
-.PHONY: build verify verify-build verify-test verify-quality check lint fmt test analyze audit build-check lint-tools \
-	quality-guard \
-	lint-swiftlint lint-format lint-complexity lint-targets lint-deadcode swiftcheck-extra \
-	lint-swiftlint-baseline lint-swiftlint-baseline-prune-fixed lint-swiftlint-baseline-remove-fixed lint-swiftlint-baseline-accept-new \
-	lint-swiftlint-scope lint-swiftlint-baseline-scope lint-swiftlint-baseline-scope-accept-new \
-	lint-complexity-baseline lint-complexity-baseline-prune-fixed lint-complexity-baseline-remove-fixed lint-complexity-baseline-accept-new \
-	lint-deadcode-baseline lint-deadcode-baseline-prune-fixed lint-deadcode-baseline-remove-fixed lint-deadcode-baseline-accept-new \
-	swiftcheck-extra-baseline swiftcheck-extra-baseline-prune-fixed swiftcheck-extra-baseline-remove-fixed swiftcheck-extra-baseline-accept-new \
-	baseline baseline-prune-fixed baseline-remove-fixed baseline-accept-new baseline-add-new \
-	update-swift-mk swift-mk-sync smoke-fetch update-consumers update-consumers-dry-run help xcode-file-header \
-	release-meta release-build release-publish
-
-build:
-	$(ROOT_SWIFT_MK) xcode-file-header build
-
-verify:
-	$(ROOT_SWIFT_MK) verify
-
-verify-build:
-	$(ROOT_SWIFT_MK) verify-build
-
-verify-test:
-	$(ROOT_SWIFT_MK) verify-test
-
-verify-quality:
-	$(ROOT_SWIFT_MK) verify-quality
-
-build-check:
-	$(ROOT_SWIFT_MK) build-check
-
-lint:
-	$(ROOT_SWIFT_MK) lint
-
-lint-tools:
-	$(ROOT_SWIFT_MK) lint-tools
-
-quality-guard:
-	$(ROOT_SWIFT_MK) quality-guard
-
-lint-swiftlint:
-	$(ROOT_SWIFT_MK) lint-swiftlint
-
-lint-swiftlint-baseline:
-	$(ROOT_SWIFT_MK) lint-swiftlint-baseline
-
-lint-swiftlint-baseline-prune-fixed:
-	$(ROOT_SWIFT_MK) lint-swiftlint-baseline-prune-fixed
-
-lint-swiftlint-baseline-remove-fixed: lint-swiftlint-baseline-prune-fixed
-
-lint-swiftlint-baseline-accept-new:
-	$(ROOT_SWIFT_MK) lint-swiftlint-baseline-accept-new
-
-lint-swiftlint-scope:
-	$(ROOT_SWIFT_MK) lint-swiftlint-scope
-
-lint-swiftlint-baseline-scope:
-	$(ROOT_SWIFT_MK) lint-swiftlint-baseline-scope
-
-lint-swiftlint-baseline-scope-accept-new:
-	$(ROOT_SWIFT_MK) lint-swiftlint-baseline-scope-accept-new
-
-lint-format:
-	$(ROOT_SWIFT_MK) lint-format
-
-lint-complexity:
-	$(ROOT_SWIFT_MK) lint-complexity
-
-lint-complexity-baseline:
-	$(ROOT_SWIFT_MK) lint-complexity-baseline
-
-lint-complexity-baseline-prune-fixed:
-	$(ROOT_SWIFT_MK) lint-complexity-baseline-prune-fixed
-
-lint-complexity-baseline-remove-fixed: lint-complexity-baseline-prune-fixed
-
-lint-complexity-baseline-accept-new:
-	$(ROOT_SWIFT_MK) lint-complexity-baseline-accept-new
-
-lint-targets:
-	$(ROOT_SWIFT_MK) lint-targets
-
-lint-deadcode:
-	$(ROOT_SWIFT_MK) lint-deadcode
-
-lint-deadcode-baseline:
-	$(ROOT_SWIFT_MK) lint-deadcode-baseline
-
-lint-deadcode-baseline-prune-fixed:
-	$(ROOT_SWIFT_MK) lint-deadcode-baseline-prune-fixed
-
-lint-deadcode-baseline-remove-fixed: lint-deadcode-baseline-prune-fixed
-
-lint-deadcode-baseline-accept-new:
-	$(ROOT_SWIFT_MK) lint-deadcode-baseline-accept-new
-
-swiftcheck-extra:
-	$(ROOT_SWIFT_MK) swiftcheck-extra
-
-swiftcheck-extra-baseline:
-	$(ROOT_SWIFT_MK) swiftcheck-extra-baseline
-
-swiftcheck-extra-baseline-prune-fixed:
-	$(ROOT_SWIFT_MK) swiftcheck-extra-baseline-prune-fixed
-
-swiftcheck-extra-baseline-remove-fixed: swiftcheck-extra-baseline-prune-fixed
-
-swiftcheck-extra-baseline-accept-new:
-	$(ROOT_SWIFT_MK) swiftcheck-extra-baseline-accept-new
-
-fmt:
-	$(ROOT_SWIFT_MK) fmt
-
-test:
-	$(ROOT_SWIFT_MK) test
-
-analyze:
-	$(ROOT_SWIFT_MK) analyze
-
-audit:
-	$(ROOT_SWIFT_MK) audit
-
-baseline:
-	$(ROOT_SWIFT_MK) baseline
-
-baseline-prune-fixed:
-	$(ROOT_SWIFT_MK) baseline-prune-fixed
-
-baseline-remove-fixed: baseline-prune-fixed
-
-baseline-accept-new:
-	$(ROOT_SWIFT_MK) baseline-accept-new
-
-baseline-add-new: baseline-accept-new
-
-update-swift-mk swift-mk-sync:
-	$(ROOT_SWIFT_MK) update-swift-mk
-
-smoke-fetch:
-	$(ROOT_SWIFT_MK) smoke-fetch
-
-update-consumers:
-	$(ROOT_SWIFT_MK) update-consumers
-
-update-consumers-dry-run:
-	$(ROOT_SWIFT_MK) update-consumers-dry-run
-
-check: lint
-	$(ROOT_SWIFT_MK) xcode-file-header
-
-# swift-makefile stamps its own Xcode file-header macros on every build from the
-# current git identity. Consumers invoke this target on demand instead. The build
-# recipe runs it in the same `make -f swift.mk` invocation as `build` so one
-# parse-time trace context applies to both goals.
-xcode-file-header:
-	$(ROOT_SWIFT_MK) xcode-file-header
-
-release-meta release-build release-publish:
-	$(ROOT_SWIFT_MK) $@
-
-help:
-	$(ROOT_SWIFT_MK) help
+check build: xcode-file-header

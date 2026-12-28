@@ -116,6 +116,7 @@ extension Scaffold {
         throw Failure("Use letters, digits, dots, hyphens or underscores in the nested path.")
       }
       if name == "ci.yml" { inputs = "    with:\n" }
+      inputs += "      project-directory: \"\(directory)\"\n"
       inputs += "      make-args: \"-C \(directory)\"\n"
       inputs += "      dist-dir: \"\(directory)/dist\"\n"
     }

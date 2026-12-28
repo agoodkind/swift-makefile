@@ -94,7 +94,8 @@ let package = Package(
         .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift-core"),
         .product(name: "OpenTelemetryProtocolExporter", package: "opentelemetry-swift"),
         .product(name: "GRPC", package: "grpc-swift"),
-        .product(name: "IndexStore", package: "swift-index-store"),
+        .product(
+          name: "IndexStore", package: "swift-index-store", condition: .when(platforms: [.macOS])),
         .product(name: "XcodeProj", package: "XcodeProj"),
         .product(name: "PathKit", package: "PathKit"),
       ],

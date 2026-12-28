@@ -7,9 +7,12 @@
 //
 
 import Foundation
-import IndexStore
 import PathKit
 import XcodeProj
+
+#if canImport(IndexStore)
+  import IndexStore
+#endif
 
 // MARK: - IndexCompleteness
 
@@ -94,16 +97,26 @@ public enum IndexCompleteness {
   /// build wrote. Mirrors periphery's `SourceFileCollector`: non-system units with
   /// a non-empty main file.
   public static func indexedSwiftFiles(indexStorePath: String) throws -> Set<String> {
-    let store = try IndexStore(path: indexStorePath)
-    var files: Set<String> = []
-    for unit in store.units where !unit.isSystem {
-      let mainFile = unit.mainFile
-      if mainFile.hasSuffix(".swift") {
-        files.insert(standardize(mainFile))
+    #if canImport(IndexStore)
+      let store = try IndexStore(path: indexStorePath)
+      var files: Set<String> = []
+      for unit in store.units where !unit.isSystem {
+        let mainFile = unit.mainFile
+        if mainFile.hasSuffix(".swift") {
+          files.insert(standardize(mainFile))
+        }
       }
-    }
-    return files
+      return files
+    #else
+      throw IndexStoreUnavailable()
+    #endif
   }
+
+  #if !canImport(IndexStore)
+    struct IndexStoreUnavailable: Error, CustomStringConvertible {
+      let description = "Run index store analysis on macOS with Xcode."
+    }
+  #endif
 
   /// The absolute `.swift` paths the in-scope targets contain, read from each target's
   /// source build phase through `XcodeProj`. A target is in scope only when the index

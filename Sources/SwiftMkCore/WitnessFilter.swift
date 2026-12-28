@@ -7,7 +7,10 @@
 //
 
 import Foundation
-import IndexStore
+
+#if canImport(IndexStore)
+  import IndexStore
+#endif
 
 // MARK: - WitnessFilter
 
@@ -103,52 +106,58 @@ public enum WitnessFilter {
   /// Walk every non-system unit's records once, collecting referenced USRs and the
   /// requirement USRs each witness definition overrides.
   static func buildFacts(indexStorePath: String) throws -> IndexFacts {
-    let store = try IndexStore(path: indexStorePath)
-    var facts = IndexFacts()
-    for unit in store.units where !unit.isSystem {
-      let file = IndexCompleteness.standardize(unit.mainFile)
-      for recordName in unit.recordNames {
-        let record = try RecordReader(indexStore: store, recordName: recordName)
-        // `forEach(occurrence:)` is the index library's only occurrence reader;
-        // it is not a `Sequence`, so it cannot become a for-in loop.
-        // swift-format-ignore: ReplaceForEachWithForLoop
-        record.forEach { (occurrence: SymbolOccurrence) in
-          collect(occurrence: occurrence, file: file, into: &facts)
+    #if canImport(IndexStore)
+      let store = try IndexStore(path: indexStorePath)
+      var facts = IndexFacts()
+      for unit in store.units where !unit.isSystem {
+        let file = IndexCompleteness.standardize(unit.mainFile)
+        for recordName in unit.recordNames {
+          let record = try RecordReader(indexStore: store, recordName: recordName)
+          // `forEach(occurrence:)` is the index library's only occurrence reader;
+          // it is not a `Sequence`, so it cannot become a for-in loop.
+          // swift-format-ignore: ReplaceForEachWithForLoop
+          record.forEach { (occurrence: SymbolOccurrence) in
+            collect(occurrence: occurrence, file: file, into: &facts)
+          }
         }
       }
-    }
-    return facts
+      return facts
+    #else
+      throw IndexCompleteness.IndexStoreUnavailable()
+    #endif
   }
 
-  /// Record one occurrence's contribution: a referenced USR, and, for a definition
-  /// that overrides one or more requirements, the witness-to-requirement mapping.
-  private static func collect(
-    occurrence: SymbolOccurrence,
-    file: String,
-    into facts: inout IndexFacts
-  ) {
-    if occurrence.roles.contains(.reference) {
-      facts.referencedUSRs.insert(occurrence.symbol.usr)
-    }
-    guard occurrence.roles.contains(.definition) else {
-      return
-    }
-    var requirements: Set<String> = []
-    // `forEach(relation:)` is the index library's only relation reader; it is not
-    // a `Sequence`, so it cannot become a for-in loop.
-    // swift-format-ignore: ReplaceForEachWithForLoop
-    occurrence.forEach { relatedSymbol, relationRoles in
-      if relationRoles.contains(.overrideOf) {
-        requirements.insert(relatedSymbol.usr)
+  #if canImport(IndexStore)
+    /// Record one occurrence's contribution: a referenced USR, and, for a definition
+    /// that overrides one or more requirements, the witness-to-requirement mapping.
+    private static func collect(
+      occurrence: SymbolOccurrence,
+      file: String,
+      into facts: inout IndexFacts
+    ) {
+      if occurrence.roles.contains(.reference) {
+        facts.referencedUSRs.insert(occurrence.symbol.usr)
       }
+      guard occurrence.roles.contains(.definition) else {
+        return
+      }
+      var requirements: Set<String> = []
+      // `forEach(relation:)` is the index library's only relation reader; it is not
+      // a `Sequence`, so it cannot become a for-in loop.
+      // swift-format-ignore: ReplaceForEachWithForLoop
+      occurrence.forEach { relatedSymbol, relationRoles in
+        if relationRoles.contains(.overrideOf) {
+          requirements.insert(relatedSymbol.usr)
+        }
+      }
+      guard !requirements.isEmpty else {
+        return
+      }
+      let (line, _) = occurrence.location
+      let key = declKey(file: file, line: line, name: occurrence.symbol.name)
+      facts.requirementsByDecl[key, default: []].formUnion(requirements)
     }
-    guard !requirements.isEmpty else {
-      return
-    }
-    let (line, _) = occurrence.location
-    let key = declKey(file: file, line: line, name: occurrence.symbol.name)
-    facts.requirementsByDecl[key, default: []].formUnion(requirements)
-  }
+  #endif
 
   // MARK: Parsing
 

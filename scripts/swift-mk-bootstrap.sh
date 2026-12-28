@@ -171,7 +171,7 @@ link_index_store() {
 }
 
 build_dev_engine() {
-    local root="${SWIFT_MK_DEV_DIR}" scratch config bin_dir
+    local root="${SWIFT_MK_DEV_DIR}" scratch config bin_dir xml_archive
     local -a arguments
     if [[ ! -f "$root/Package.swift" ]]; then
         die "Set SWIFT_MK_DEV_DIR to a checkout containing Package.swift."
@@ -181,6 +181,17 @@ build_dev_engine() {
     arguments=(--package-path "$root" --scratch-path "$scratch" -c "$config")
     if [[ "$SYSTEM" == Darwin ]]; then
         arguments+=(--disable-automatic-resolution --build-system native)
+    elif [[ "$SYSTEM" == Linux ]]; then
+        # Ubuntu 26.04 lacks the libxml2 ABI that the Swift build image uses.
+        # Prefer the static XML archive and link its ICU dependencies statically.
+        xml_archive=$(capture clang -print-file-name=libxml2.a)
+        if [[ ! -f "$xml_archive" ]]; then
+            die "Install libxml2-dev in the Linux build image."
+        fi
+        run ln -s "$xml_archive" "$WORK/libxml2.a"
+        arguments+=(--static-swift-stdlib -Xlinker "-L$WORK")
+        arguments+=(-Xlinker -l:libicuuc.a -Xlinker -l:libicudata.a)
+        arguments+=(-Xlinker -l:liblzma.so.5 -Xlinker -lz)
     fi
     run swift build "${arguments[@]}" --product swift-mk
     bin_dir=$(capture swift build "${arguments[@]}" --show-bin-path)
