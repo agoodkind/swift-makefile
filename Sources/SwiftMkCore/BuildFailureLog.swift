@@ -10,25 +10,17 @@ import Foundation
 
 // MARK: - BuildFailureLog
 
-/// Persists a failed dead-code build's output.
-///
-/// The dead-code gate builds the project to refresh the Xcode index store. A
-/// failed build leaves a partial index, so the gate must not scan it. This saves
-/// the full build output under a trace-scoped name, so the failure is reachable
-/// from the run's printed trace id.
+/// Save each failed coverage build in a separate file.
 enum BuildFailureLog {
   private static let keepCount = 5
 
-  /// Write `output` to `<logDirectory>/<name>.<traceID>.log`, prune old logs with
-  /// that name, and return the path. Returns nil when the write fails. `name`
-  /// defaults to the build-failure log; the completeness check passes its own.
+  /// Return the path of the new file and prune older logs for this check.
   static func write(
     output: String,
     logDirectory: String,
-    traceID: String,
     name: String = "deadcode-build"
   ) -> String? {
-    let path = "\(logDirectory)/\(name).\(traceID).log"
+    let path = "\(logDirectory)/\(name).\(UUID().uuidString).log"
     do {
       try FileManager.default.createDirectory(
         atPath: logDirectory, withIntermediateDirectories: true)

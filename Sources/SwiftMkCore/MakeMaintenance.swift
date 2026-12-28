@@ -54,7 +54,7 @@ enum MakeMaintenance {
     cleanPackage: () -> Int32,
     runCommand: (String) -> Int32
   ) -> Int32 {
-    let paths = [".build", ".make/.build", derivedData]
+    let paths = [".build", ".make/build", derivedData]
     let directories = paths.map { path in
       URL(fileURLWithPath: path, isDirectory: true, relativeTo: root).standardizedFileURL
     }

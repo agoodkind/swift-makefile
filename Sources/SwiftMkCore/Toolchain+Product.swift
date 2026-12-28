@@ -1,5 +1,5 @@
 //
-//  Toolchain+GatedCompile.swift
+//  Toolchain+Product.swift
 //  SwiftMkCore
 //
 //  Created by Alexander Goodkind <alex@goodkind.io> on 2026-06-26.
@@ -8,13 +8,9 @@
 
 import Foundation
 
-extension Toolchain {
-  @discardableResult
-  public static func build(_ request: Request, receipt: GateReceipt) -> Int32 {
-    _ = receipt
-    return build(request)
-  }
+// MARK: - Product builds
 
+extension Toolchain {
   static func compileProduct(_ request: Request) -> Int32 {
     Output.debug("toolchain: product build scheme=\(request.scheme)")
     if let rejection = rejectionForSigningOverride(request) {
@@ -31,18 +27,9 @@ extension Toolchain {
       stamped, actions: ["build"], environment: signingEnvironment())
   }
 
-  /// The exit status a product build returns when the version cannot be resolved,
-  /// so a version problem fails the build rather than shipping an unstamped bundle.
   static let versionResolutionFailureStatus: Int32 = 1
 
-  /// Return a copy of the request with `MARKETING_VERSION` and
-  /// `CURRENT_PROJECT_VERSION` injected from the resolved version, so the built
-  /// bundle carries a real version on every product build. A key the caller already
-  /// supplied with a non-empty value wins and is left untouched, so a release build
-  /// that passes the version explicitly, or a consumer that overrides it, is
-  /// unaffected; an empty value counts as missing and is stamped. Only the product
-  /// build injects the version; test and analyze builds are unchanged. Throws only
-  /// when it must inject an overlong build number, so the build fails loudly.
+  /// Product builds fill empty version settings and preserve explicit overrides.
   static func versionStamped(_ request: Request) throws -> Request {
     let present = Set(
       request.extraSettings
@@ -69,7 +56,8 @@ extension Toolchain {
       destination: request.destination,
       derivedDataPath: request.derivedDataPath,
       extraSettings: settings,
-      extraArguments: request.extraArguments)
+      extraArguments: request.extraArguments,
+      cacheArguments: request.cacheArguments)
   }
 
   // MARK: Static analysis

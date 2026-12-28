@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import SwiftMkRenderCore
 
 // MARK: - LintResources
 
@@ -76,12 +75,13 @@ public enum LintResources {
     guard let templateText = String(data: template, encoding: .utf8) else {
       throw InterpolationError.utf8EncodingFailed
     }
-    let rendered = try TemplateRenderer.render(
-      templateText: templateText, values: identity.regexEscapedHeaderValues)
-    guard let data = rendered.data(using: .utf8) else {
-      throw InterpolationError.utf8EncodingFailed
+    let patterns = identity.regexEscapedHeaderValues
+    let yaml = try templateText.replacing(/\[\[([A-Z0-9_]+)\]\]/) { match in
+      let key = String(match.1)
+      guard let pattern = patterns[key] else { throw InterpolationError.unknownField(key) }
+      return pattern
     }
-    return data
+    return Data(yaml.utf8)
   }
 
   // MARK: Materialize
@@ -182,6 +182,7 @@ public enum LintResources {
 
   public enum InterpolationError: Error {
     case disabledRulesSectionMissing
+    case unknownField(String)
     case utf8EncodingFailed
   }
 

@@ -10,13 +10,7 @@ import Foundation
 
 // MARK: - Deadcode verdict
 
-/// Shared failure classification and reporting for the two dead-code runner paths
-/// (`Lint.runDeadcode` and `LintPolicy.deadcode`). The gate runs two scans, a SwiftPM
-/// package scan and an Xcode-project scan, so its output can read as contradictory
-/// ("No unused code detected" from one scan, a failure from the other). A failure here
-/// is almost always a build or index problem, not a transient index race, yet the old
-/// "index incomplete, not indexed" wording invited a clear-DerivedData-and-retry reflex.
-/// These helpers print one classifying verdict line that names the cause and the action.
+/// Classify package and Xcode scan failures before checking the baseline.
 extension Lint {
   /// Why the dead-code gate failed before any baseline comparison.
   enum DeadcodeFailure: Equatable {

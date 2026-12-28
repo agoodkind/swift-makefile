@@ -233,9 +233,7 @@ enum DeadcodeScan {
       else {
         return nil
       }
-      // A partial index is never scanned: periphery would read a missing
-      // reference as a false unused finding. The exact missing list goes to a
-      // trace-scoped log, so a failure is debuggable from the run's trace id.
+      // Periphery can mistake missing references in a partial index for unused code.
       let outcome = IndexCompleteness.verify(
         indexStorePath: indexStore,
         projectPath: path,
@@ -414,18 +412,13 @@ enum DeadcodeScan {
 // MARK: - DeadcodeScan
 
 extension DeadcodeScan {
-  /// Diagnose a failed coverage build the same way for both coverage paths: save the
-  /// transcript under a trace-scoped name, surface the structured compiler errors
-  /// from the xcresult bundle, and fail hard so periphery never scans a partial
-  /// index. A partial index reads missing references as false "unused" findings, so
-  /// the scan must not run.
+  /// Save the full build output and report compiler errors from the result bundle.
   static func diagnoseFailedCoverage(
     rawPath: String, status: Int32, output: String, derivedData: String
   ) {
     let logPath = BuildFailureLog.write(
       output: output,
-      logDirectory: Logging.logDirectory,
-      traceID: Logging.correlation.traceID)
+      logDirectory: Logging.logDirectory)
     let errorIssues = buildIssues(derivedData: derivedData).filter { issue in
       issue.severity == "error"
     }

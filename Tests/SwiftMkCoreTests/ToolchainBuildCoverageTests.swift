@@ -34,7 +34,7 @@ enum ToolchainBuildCoverageTests {
 
   @Test
   static func buildCoverageEntriesRunsEveryEntryWithDestinationAndResultBundle() throws {
-    try GatedBuildHarness.run { setup in
+    try ToolchainHarness.run { setup in
       let entries = [
         DeadcodeCoverageEntry(scheme: "App", platform: .macosx),
         DeadcodeCoverageEntry(scheme: "App", platform: .maccatalyst),
@@ -85,7 +85,7 @@ enum ToolchainBuildCoverageTests {
 
   @Test
   static func buildCoverageEntriesReturnsFirstNonzeroStatus() throws {
-    try GatedBuildHarness.run { setup in
+    try ToolchainHarness.run { setup in
       setenv("FAKE_XCODEBUILD_FAIL_SCHEME", "Agent", 1)
       setenv("FAKE_XCODEBUILD_FAIL_STATUS", "42", 1)
       let entries = [
@@ -115,7 +115,7 @@ enum ToolchainBuildCoverageTests {
 
   @Test
   static func buildCoverageEntriesOmitsEmptyDerivedDataPath() throws {
-    try GatedBuildHarness.run { setup in
+    try ToolchainHarness.run { setup in
       let entries = [
         DeadcodeCoverageEntry(scheme: "App", platform: .macosx)
       ]

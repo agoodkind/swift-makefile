@@ -180,8 +180,7 @@ extension Lint {
     Output.info("audit: scanning dependencies")
     let scanner = Env.get("OSV_SCANNER", "osv-scanner")
     let root = Env.get("SWIFT_AUDIT_ROOT", ".")
-    let configured = Env.words(
-      Env.get("OSV_SCANNER_ARGS", "--allow-no-lockfiles"))
+    let configured = ["--allow-no-lockfiles", "--config", ".make/osv-scanner.toml"]
     let lockfiles = AuditLockfiles.discover(root: root)
     let args = AuditLockfiles.scannerArguments(configured: configured, lockfiles: lockfiles)
     Output.debug("audit: scanning \(lockfiles.count) git-visible lockfile(s)")

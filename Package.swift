@@ -17,20 +17,11 @@ let package = Package(
     .macOS(.v15)
   ],
   products: [
-    .executable(name: "swift-mk-render", targets: ["SwiftMkRenderCLI"]),
     .executable(name: "swift-mk", targets: ["SwiftMkCLI"]),
     .executable(name: "swift-mk-maint", targets: ["SwiftMkMaint"]),
-    .library(name: "SwiftMkCore", targets: ["SwiftMkCore"]),
-    .library(name: "SwiftMkPipe", targets: ["SwiftMkPipe"]),
-    .library(name: "SwiftMkRenderCore", targets: ["SwiftMkRenderCore"]),
-    .library(name: "SwiftMkUpdate", targets: ["SwiftMkUpdate"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
-    .package(
-      url: "https://github.com/open-telemetry/opentelemetry-swift-core.git", from: "2.4.1"),
-    .package(url: "https://github.com/open-telemetry/opentelemetry-swift.git", from: "2.4.1"),
-    .package(url: "https://github.com/grpc/grpc-swift.git", exact: "1.27.5"),
     // swift-index-store and XcodeProj are the libraries periphery uses. The
     // dead-code gate reuses them to verify the index covers every target
     // source before scanning. swift-index-store uses unsafeFlags to link
@@ -42,25 +33,12 @@ let package = Package(
     .package(url: "https://github.com/tuist/XcodeProj.git", "9.13.0"..<"10.0.0"),
     .package(url: "https://github.com/kylef/PathKit.git", from: "1.0.0"),
     .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "603.0.2"),
-    // Already in the graph through grpc-swift and pinned in Package.resolved.
-    // Declared here so the test target can run a local HTTP server, which is
-    // what makes the fetch tests exercise real conditional requests.
+    // The fetch tests use SwiftNIO to run a local HTTP server.
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
   ],
   targets: [
     .target(
-      name: "SwiftMkRenderCore"
-    ),
-    .target(
       name: "SwiftMkPipe"
-    ),
-    .executableTarget(
-      name: "SwiftMkRenderCLI",
-      dependencies: ["SwiftMkRenderCore"]
-    ),
-    .testTarget(
-      name: "SwiftMkRenderCoreTests",
-      dependencies: ["SwiftMkRenderCore"]
     ),
     .target(
       name: "SwiftMkUpdate",
@@ -88,12 +66,7 @@ let package = Package(
       name: "SwiftMkCore",
       dependencies: [
         "SwiftCheckCore",
-        "SwiftMkRenderCore",
         "SwiftMkPipe",
-        .product(name: "OpenTelemetryApi", package: "opentelemetry-swift-core"),
-        .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift-core"),
-        .product(name: "OpenTelemetryProtocolExporter", package: "opentelemetry-swift"),
-        .product(name: "GRPC", package: "grpc-swift"),
         .product(
           name: "IndexStore", package: "swift-index-store", condition: .when(platforms: [.macOS])),
         .product(name: "XcodeProj", package: "XcodeProj"),

@@ -81,11 +81,7 @@ func shellQuotingEscapesEmbeddedSingleQuotes() {
 
 @Test
 func aPassedCommandWinsAndNeverEntersTheEnvironment() {
-  // `release-build` passes its command as an argument rather than through
-  // SWIFT_BUILD_CMD. swift.mk exports that variable and defaults it with `?=`, so an
-  // inherited value wins over the default: a release command that recurses into make
-  // had the nested make read the release command back as its build command and re-enter
-  // the build, until the runner ran out of processes at 256 levels deep.
+  // A nested Make invocation must read the project build command from the environment.
   let saved = Environment.snapshot(["SWIFT_BUILD_CMD"])
   defer { saved.restore() }
 

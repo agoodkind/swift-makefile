@@ -33,9 +33,7 @@ public enum IndexCompleteness {
     case incomplete(String)
   }
 
-  /// Compare the indexed source files to the expected target sources. On a partial
-  /// index, write the exact missing list to a trace-scoped log and return the
-  /// failure message naming the count and the log path.
+  /// Report the number of missing target sources and save the complete list in a log file.
   public static func verify(
     indexStorePath: String,
     projectPath: String,
@@ -62,7 +60,6 @@ public enum IndexCompleteness {
     let logPath = BuildFailureLog.write(
       output: missing.joined(separator: "\n"),
       logDirectory: Logging.logDirectory,
-      traceID: Logging.correlation.traceID,
       name: "deadcode-index-incomplete")
     return .incomplete(
       incompleteMessage(

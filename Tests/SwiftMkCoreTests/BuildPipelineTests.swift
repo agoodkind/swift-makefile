@@ -6,6 +6,7 @@
 //  Copyright © 2026, all rights reserved.
 //
 
+import Foundation
 import Testing
 
 @testable import SwiftMkCore
@@ -60,9 +61,14 @@ enum BuildPipelineTests {
 
   @Test
   static func verificationChecksDeclaredProductsAndReleaseChecksArtifacts() {
-    let verification = Recording()
-    #expect(verification.run(kind: .verifyBuild) == 0)
-    #expect(verification.events.suffix(3) == ["compile project", "products", "unlock"])
+    TestGlobalLock.withLock {
+      let saved = Environment.snapshot(["SWIFT_VERIFY_BUILD_CMD"])
+      defer { saved.restore() }
+      setenv("SWIFT_VERIFY_BUILD_CMD", "compile tests", 1)
+      let verification = Recording()
+      #expect(verification.run(kind: .verifyBuild) == 0)
+      #expect(verification.events.suffix(3) == ["compile tests", "products", "unlock"])
+    }
     let release = Recording()
     #expect(release.run(kind: .release) == 0)
     #expect(release.events.suffix(4) == ["prepare", "compile project", "artifacts", "unlock"])

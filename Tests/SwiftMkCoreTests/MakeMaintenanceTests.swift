@@ -20,7 +20,7 @@ enum MakeMaintenanceTests {
   static func runsProjectCleanAfterAllSharedDirectoriesAreGone() throws {
     let root = try makeDirectory()
     defer { removeTemporary(root.path) }
-    let paths = [".build", ".make/.build", "My App/Derived Data"]
+    let paths = [".build", ".make/build", "My App/Derived Data"]
     let directories = paths.map { root.appendingPathComponent($0) }
     for directory in directories {
       try manager.createDirectory(at: directory, withIntermediateDirectories: true)

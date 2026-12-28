@@ -10,22 +10,12 @@ import Foundation
 
 // MARK: - Logging
 
-/// The run's correlation and per-concern log files, mirroring the go engine.
-///
-/// The first swift-mk process resolves the trace and exports the traceparent
-/// for child processes. Each diagnostic record includes the run's trace and
-/// span IDs in a per-concern JSONL file under `.make/logs`.
+/// Write diagnostics for each concern to a separate JSONL file.
 public enum Logging {
-  /// The per-concern JSONL directory every run writes under.
   public static let logDirectory = ".make/logs"
-  public static let traceparentPath = ".make/logs/.traceparent"
-
   private static let fallbackConcern = "swift-mk"
 
-  nonisolated(unsafe) private static var started = false
   nonisolated(unsafe) private static var recording = false
-  nonisolated(unsafe) private static var correlationValue = Correlation.new()
-  nonisolated(unsafe) private static var logDirectoryOverride: String?
   private static let stateLock = NSRecursiveLock()
 
   nonisolated(unsafe) private static let timestampFormatter: ISO8601DateFormatter = {
@@ -34,114 +24,13 @@ public enum Logging {
     return formatter
   }()
 
-  /// The run's correlation, resolving it on first use.
-  public static var correlation: Correlation {
-    withStateLock {
-      ensureStartedLocked()
-      return correlationValue
-    }
-  }
-
-  /// Begin a top-level make run before any shell build output can appear.
-  public static func beginRun(makeLevel: String? = nil) {
-    withStateLock {
-      if isNestedMakeLevel(makeLevel ?? Env.get("MAKELEVEL")) {
-        ensureStartedLocked()
-        return
-      }
-      let adopted = Correlation.fromEnvironment()
-      let current = adopted ?? Correlation.new()
-      started = true
-      correlationValue = current
-      exportCorrelation(current)
-      writeTraceparent(current)
-      recordRunOnce(current)
-      startExport(current)
-    }
-  }
-
-  /// Resolve the run's trace once: adopt an inherited traceparent, adopt the
-  /// persisted trace from the latest make run, or mint a new one.
-  public static func ensureStarted() {
-    withStateLock {
-      ensureStartedLocked()
-    }
-  }
-
-  public static func resetForTesting(logDirectory: String? = nil) {
-    withStateLock {
-      resetForTestingLocked(logDirectory: logDirectory)
-    }
-  }
-
-  public static func withTestingState<T>(
-    logDirectory: String? = nil,
-    _ run: () throws -> T
-  ) rethrows -> T {
-    try withStateLock {
-      let previousStarted = started
-      let previousRecording = recording
-      let previousCorrelationValue = correlationValue
-      let previousLogDirectoryOverride = logDirectoryOverride
-      resetForTestingLocked(logDirectory: logDirectory)
-      defer {
-        started = previousStarted
-        recording = previousRecording
-        correlationValue = previousCorrelationValue
-        logDirectoryOverride = previousLogDirectoryOverride
-      }
-      return try run()
-    }
-  }
-
-  private static func ensureStartedLocked() {
-    if started {
-      return
-    }
-    started = true
-    correlationValue = resolveCorrelation()
-    recordRunOnce(correlationValue)
-    startExport(correlationValue)
-  }
-
-  private static func resetForTestingLocked(logDirectory: String? = nil) {
-    started = false
-    recording = false
-    correlationValue = Correlation.new()
-    logDirectoryOverride = logDirectory
-  }
-
   private static func withStateLock<T>(_ run: () throws -> T) rethrows -> T {
     stateLock.lock()
     defer { stateLock.unlock() }
     return try run()
   }
 
-  static func isNestedMakeLevel(_ value: String) -> Bool {
-    guard !value.isEmpty else {
-      return false
-    }
-    guard let level = Int(value) else {
-      return value != "0"
-    }
-    // GNU make increments MAKELEVEL before recipe commands run.
-    return level > 1
-  }
-
-  public static var traceparentPathForTesting: String {
-    activeTraceparentPath
-  }
-
-  public static var sentinelPathForTesting: String {
-    activeSentinelPath
-  }
-
   private static var activeLogDirectory: String {
-    if let logDirectoryOverride {
-      return logDirectoryOverride
-    }
-    // Nested make processes use the checkout root's log directory when
-    // SWIFT_MK_ROOT specifies that root.
     let root = Env.get("SWIFT_MK_ROOT").trimmingCharacters(in: .whitespacesAndNewlines)
     if !root.isEmpty {
       return (root as NSString).appendingPathComponent(logDirectory)
@@ -149,89 +38,18 @@ public enum Logging {
     return logDirectory
   }
 
-  private static var activeTraceparentPath: String {
-    (activeLogDirectory as NSString).appendingPathComponent(".traceparent")
-  }
-
-  private static var activeSentinelPath: String {
-    (activeLogDirectory as NSString).appendingPathComponent(".run")
-  }
-
-  private static func resolveCorrelation() -> Correlation {
-    if let adopted = Correlation.fromEnvironment() {
-      exportCorrelation(adopted)
-      return adopted
-    }
-    if let adopted = traceparentFileCorrelation() {
-      exportCorrelation(adopted)
-      return adopted
-    }
-    let minted = Correlation.new()
-    exportCorrelation(minted)
-    writeTraceparent(minted)
-    return minted
-  }
-
-  private static func exportCorrelation(_ correlation: Correlation) {
-    setenv("TRACEPARENT", correlation.traceparent, 1)
-    setenv("TRACE_ID", correlation.traceID, 1)
-    setenv("SPAN_ID", correlation.spanID, 1)
-    setenv("SWIFT_MK_TRACE_ID", correlation.traceID, 1)
-    setenv("SWIFT_MK_SPAN_ID", correlation.spanID, 1)
-  }
-
-  private static func writeTraceparent(_ correlation: Correlation) {
-    ensureLogDirectory()
-    do {
-      try correlation.traceparent.write(
-        toFile: activeTraceparentPath, atomically: true, encoding: .utf8)
-    } catch {
-      Output.error("swift-mk logging: write traceparent: \(error)")
-    }
-  }
-
-  private static func traceparentFileCorrelation() -> Correlation? {
-    guard FileManager.default.fileExists(atPath: activeTraceparentPath) else {
-      return nil
-    }
-    do {
-      let value = try String(contentsOfFile: activeTraceparentPath, encoding: .utf8)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      // Direct CLI calls outside make intentionally join the last run's file trace
-      // until a new top-level `make` run refreshes it through `trace begin`.
-      return Correlation.fromTraceparent(value)
-    } catch {
-      Output.error("swift-mk logging: read traceparent: \(error)")
-      return nil
-    }
-  }
-
-  private static func startExport(_ correlation: Correlation) {
-    // Export the run's span when a collector endpoint exists. Flush pending
-    // records at process exit through atexit.
-    OTelExport.start(correlation)
-    atexit { OTelExport.shutdown() }
-  }
-
-  /// Append one diagnostic record to its per-concern JSONL file. The concern is
-  /// the first dot-segment of the message, mirroring the go router. The recording
-  /// guard drops a re-entrant call, so a write failure that reports through
-  /// Output cannot recurse back into a record.
+  /// A failed log write must not trigger another write through Output.error.
   public static func record(_ message: String, level: String) {
     withStateLock {
-      ensureStartedLocked()
       if recording {
         return
       }
       recording = true
       defer { recording = false }
-      let current = correlationValue
       let payload: [String: String] = [
         "time": timestampFormatter.string(from: Date()),
         "level": level,
         "msg": message,
-        "trace_id": current.traceID,
-        "span_id": current.spanID,
       ]
       let data: Data
       do {
@@ -244,31 +62,6 @@ public enum Logging {
         return
       }
       appendLine(line, toConcern: concern(of: message))
-    }
-  }
-
-  private static func recordRunOnce(_ correlation: Correlation) {
-    if alreadyRecorded(correlation.traceID) {
-      return
-    }
-    ensureLogDirectory()
-    do {
-      try correlation.traceID.write(toFile: activeSentinelPath, atomically: true, encoding: .utf8)
-    } catch {
-      Output.error("swift-mk logging: write run sentinel: \(error)")
-    }
-  }
-
-  private static func alreadyRecorded(_ traceID: String) -> Bool {
-    guard FileManager.default.fileExists(atPath: activeSentinelPath) else {
-      return false
-    }
-    do {
-      let previous = try String(contentsOfFile: activeSentinelPath, encoding: .utf8)
-      return previous.trimmingCharacters(in: .whitespacesAndNewlines) == traceID
-    } catch {
-      Output.error("swift-mk logging: read run sentinel: \(error)")
-      return false
     }
   }
 

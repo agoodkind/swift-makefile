@@ -227,9 +227,6 @@ enum VersionMetaTests {
 
   @Test
   static func releaseSchemeMatchesTheDocumentedReleaseMetaShape() throws {
-    // Drift guard: the Swift release scheme must reproduce swift-release.mk's
-    // release-meta (calendar yy.m.d short version, <timestamp><run> build number,
-    // <timestamp>-<hex run>-<sha> tag) so the two cannot silently diverge.
     let version = try VersionMeta.compute(
       inputs(githubRunNumber: "255", timestamp: "202601020304", calendar: "26.1.2"))
     #expect(version.marketing == "26.1.2")

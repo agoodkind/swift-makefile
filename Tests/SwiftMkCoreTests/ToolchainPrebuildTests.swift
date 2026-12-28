@@ -64,15 +64,15 @@ enum ToolchainPrebuildTests {
     try withMarker { prebuildMarker in
       setenv(commandEnvName, "/usr/bin/touch \(quoted(prebuildMarker))", 1)
 
-      try GatedBuildHarness.run { setup in
+      try ToolchainHarness.run { setup in
         let status = Toolchain.runXcodebuildForwarding(
-          GatedBuildHarness.compileRequest(),
+          ToolchainHarness.compileRequest(),
           actions: ["build"],
           environment: [:])
 
         #expect(status == 0)
         #expect(FileManager.default.fileExists(atPath: prebuildMarker))
-        #expect(FileManager.default.fileExists(atPath: setup.xcodebuildMarker))
+        #expect(FileManager.default.fileExists(atPath: setup.xcodebuildArgumentsLog))
       }
     }
   }
@@ -82,7 +82,7 @@ enum ToolchainPrebuildTests {
     try withMarker { prebuildMarker in
       setenv(commandEnvName, "/usr/bin/touch \(quoted(prebuildMarker))", 1)
 
-      try GatedBuildHarness.run { setup in
+      try ToolchainHarness.run { setup in
         let request = Toolchain.Request(
           generator: .xcodegen,
           scheme: "App",
@@ -92,7 +92,7 @@ enum ToolchainPrebuildTests {
 
         #expect(status == 0)
         #expect(FileManager.default.fileExists(atPath: prebuildMarker))
-        #expect(FileManager.default.fileExists(atPath: setup.xcodebuildMarker))
+        #expect(FileManager.default.fileExists(atPath: setup.xcodebuildArgumentsLog))
       }
     }
   }

@@ -13,9 +13,6 @@ import Testing
 
 // MARK: - LintSourceSetTests
 
-/// The hard gate's source discovery: tracked and untracked `.swift` files are
-/// included, git-ignored build output is excluded, nested manifests and tool
-/// scripts are included, and caller-supplied narrowers cannot shrink the set.
 @Suite(.serialized)
 enum LintSourceSetTests {
   @Test
@@ -33,9 +30,7 @@ enum LintSourceSetTests {
   }
 
   @Test
-  static func ignoresCallerNarrowers() throws {
-    // The hard gate must not be narrowable: LINT_FILES that
-    // points elsewhere does not change the discovered set.
+  static func discoversAllFilesBeforeApplyingTheRequestedSubset() throws {
     try withTemporaryGitRepo { root in
       let saved = Environment.snapshot(["LINT_FILES"])
       defer { saved.restore() }
@@ -82,16 +77,16 @@ enum LintSourceSetTests {
       manager.changeCurrentDirectoryPath(savedCwd)
       removeTemporary(root)
     }
-    _ = Shell.run("git", ["-C", root, "init", "-q"])
-    // Track only Sources/Tracked.swift and the manifests; leave Untracked.swift and
-    // build/Generated.swift untracked, the latter covered by .gitignore.
-    _ = Shell.run(
+    let initialized = Shell.run("git", ["-C", root, "init"])
+    try #require(initialized.status == 0, "\(initialized)")
+    let staged = Shell.run(
       "git",
       [
         "-C", root, "add", "Sources/Tracked.swift", "Package.swift",
         "Nested/Package.swift", "Tools/Helper.swift",
       ])
-    manager.changeCurrentDirectoryPath(root)
+    try #require(staged.status == 0, "\(staged)")
+    try #require(manager.changeCurrentDirectoryPath(root))
     try body(root)
   }
 }

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import SwiftMkCore
 import Testing
 
 // MARK: - FetchServerTests
@@ -43,7 +44,7 @@ func fetchServerServesTarballAndHonorsIfNoneMatch() async throws {
 func fetchServerArchiveExtractsWithSystemTar() async throws {
   let files = [
     "swift.mk": "# swift.mk v1\n",
-    "scripts/swift-mk-build.sh": "#!/usr/bin/env bash\nexit 0\n",
+    "Resources/help.txt": "Build and test\n",
   ]
   try await FetchServer.withServer(files: files) { server in
     let manager = FileManager.default
@@ -58,38 +59,19 @@ func fetchServerArchiveExtractsWithSystemTar() async throws {
     let (body, _) = try await URLSession.shared.data(from: url)
     try body.write(to: archive)
 
-    // The helper extracts with --strip-components 1, so prove the archive has the
-    // single top-level directory that flattening depends on.
     let target = workDirectory.appendingPathComponent("tree", isDirectory: true)
     try manager.createDirectory(at: target, withIntermediateDirectories: true)
-    let status = await OffPoolWork.run {
-      extractStatus(archive: archive.path, into: target.path)
+    let result = await OffPoolWork.run {
+      Shell.run("tar", ["-xzf", archive.path, "-C", target.path, "--strip-components", "1"])
     }
-    #expect(status == 0)
+    try #require(result.status == 0, "tar exited \(result.status): \(result.combined)")
 
     let extracted = try String(
       contentsOf: target.appendingPathComponent("swift.mk"), encoding: .utf8)
     #expect(extracted == "# swift.mk v1\n")
     #expect(
-      manager.fileExists(atPath: target.appendingPathComponent("scripts/swift-mk-build.sh").path))
+      manager.fileExists(atPath: target.appendingPathComponent("Resources/help.txt").path))
   }
-}
-
-/// Extract `archive` into `into` with the system tar and return its exit status, or a
-/// non-zero stand-in if tar cannot start. Blocking, so callers run it off the pool.
-private func extractStatus(archive: String, into target: String) -> Int32 {
-  let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-  process.arguments = [
-    "tar", "-xzf", archive, "-C", target, "--strip-components", "1",
-  ]
-  do {
-    try process.run()
-  } catch {
-    return -1
-  }
-  process.waitUntilExit()
-  return process.terminationStatus
 }
 
 @Test

@@ -95,33 +95,6 @@ public enum SwiftPM {
     public let executablePath: String?
   }
 
-  // MARK: In-process entries (GateReceipt)
-
-  @discardableResult
-  public static func build(_ request: Request, receipt: GateReceipt) -> Int32 {
-    _ = receipt
-    return build(request)
-  }
-
-  public static func buildProduct(_ request: Request, receipt: GateReceipt) -> ProductBuild {
-    _ = receipt
-    return buildProduct(request)
-  }
-
-  @discardableResult
-  public static func run(
-    _ request: Request, arguments: [String], receipt: GateReceipt
-  ) -> Int32 {
-    _ = receipt
-    return run(request, arguments: arguments)
-  }
-
-  @discardableResult
-  public static func test(_ request: TestRequest, receipt: GateReceipt) -> Int32 {
-    _ = receipt
-    return test(request)
-  }
-
   // MARK: No-artifact operations (no gate, lock only)
 
   /// The package's built-products directory from `swift build --show-bin-path`. It
@@ -136,6 +109,7 @@ public enum SwiftPM {
       Shell.runStreamingStderr("swift", arguments, environment: request.environment)
     }
     guard result.status == 0 else {
+      Output.error("SwiftPM path lookup exited \(result.status): \(result.stdout)")
       return nil
     }
     // Take the last non-empty line: `--show-bin-path` prints the path last, after any

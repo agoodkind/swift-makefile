@@ -70,6 +70,9 @@ public enum MakeTarget {
     if let kind = BuildPipeline.Kind(rawValue: target) {
       return BuildPipeline().run(kind)
     }
+    if target == "analyze" || target == "lint-deadcode" {
+      guard BuildSettings.prepare(target), Lint.generate() else { return 1 }
+    }
     if let check = checks[target] {
       let tools = [
         "lint", "check", "lint-files", "lint-diff", "lint-swiftlint", "lint-swiftlint-scope", "fmt",
