@@ -10,15 +10,7 @@ import Foundation
 
 // MARK: - Build
 
-/// The build chokepoint. It runs the lint gates in-process and then runs the
-/// consumer's configured build command, so a product build never runs without the
-/// gates: `make build` routes here, and there is no separate recipe step that
-/// compiles on its own.
 public enum Build {
-  /// The exit status returned when `SWIFT_BUILD_CMD` is unset, so a misconfigured
-  /// consumer fails loudly rather than silently building nothing.
-  static let missingBuildCommandStatus: Int32 = 1
-
   /// A GitHub Actions job sets `GITHUB_ACTIONS=true` and a non-empty
   /// `GITHUB_RUN_ID`. Hosted runners do not set `git config user.name` or
   /// `user.email`. actions/checkout ADR 0153 records that the service provides
@@ -30,29 +22,27 @@ public enum Build {
   /// A verified GitHub run checks lint in its quality stage. All other builds run it here.
   /// A release supplies its command directly to keep nested Make invocations independent.
   public static func gateAndBuild(command: String? = nil) -> Int32 {
-    guard RequiredSettings.check(command: "build") else {
-      return missingBuildCommandStatus
+    Output.debug("build: checking project requirements")
+    return BuildPipeline(command: command).run(.build)
+  }
+
+  static func compile(_ command: String) -> Int32 {
+    Output.info("build: running the project command")
+    let cache = BuildCache.resolve()
+    defer { cache?.printStatistics() }
+    let wrappers: [String: String]?
+    do {
+      wrappers = try isBareSwiftCompile(command) ? cache?.swiftPMEnvironment() : cache?.environment
+    } catch {
+      Output.error("Cannot prepare the compiler cache: \(error)")
+      return 1
     }
-    if CIProof.live.isValid(environment: ProcessInfo.processInfo.environment) {
-      Output.info("build: GitHub verified the workflow run. The quality stage checks lint.")
-    } else if !Lint.runBuildCheck(context: .current()) {
-      return Toolchain.gateFailureStatus
-    }
-    let configured = resolvedBuildCommand(command)
-    guard !configured.isEmpty else {
-      Output.error("build: SWIFT_BUILD_CMD is not set")
-      return missingBuildCommandStatus
-    }
-    let resolved = withSwiftPMCompileCache(configured)
-    Output.info("build: running configured build command")
-    let cacheEnvironment = BuildCache.environment() ?? [:]
-    // Serialize against any other build in this worktree (a dev-tool SwiftPM build, the
-    // dead-code coverage build) so two builds never share one `.build`/DerivedData and
-    // corrupt each other. Re-entrant, so a `toolchain build`/`swiftpm build` child the
-    // command spawns inherits this hold instead of deadlocking on it.
-    return BuildLock.withLock {
-      Shell.runForwardingOutput("/bin/sh", ["-c", resolved], environment: cacheEnvironment)
-    }
+    let status = Shell.runForwardingOutput(
+      "/bin/sh",
+      ["-c", withSwiftPMCompileCache(command)],
+      environment: wrappers ?? [:])
+    if status != 0 { Output.error("build: the project command exited \(status)") }
+    return status
   }
 
   /// The command to build: the one passed in when there is one, else the consumer's
@@ -63,15 +53,6 @@ public enum Build {
       return passed
     }
     return Env.get("SWIFT_BUILD_CMD")
-  }
-
-  /// Run a dev tool's compile command with the shared cache and build lock.
-  public static func gatedCompile(_ command: String, entry _: String) -> Int32 {
-    let cacheEnvironment = BuildCache.environment() ?? [:]
-    let cached = withSwiftPMCompileCache(command)
-    return BuildLock.withLock {
-      Shell.runForwardingOutput("/bin/sh", ["-c", cached], environment: cacheEnvironment)
-    }
   }
 
   /// The configured command with the SwiftPM compilation-cache flags appended when it
@@ -100,14 +81,6 @@ public enum Build {
     flags: [String]? = nil
   ) -> String {
     let words = Env.words(command)
-    let resolvedFlags =
-      flags
-      ?? SwiftPM.compileCacheArguments(
-        packagePath: SwiftPM.optionValue("--package-path", in: words),
-        buildSystem: SwiftPM.optionValue("--build-system", in: words)?.lowercased())
-    guard !resolvedFlags.isEmpty else {
-      return command
-    }
     guard isBareSwiftCompile(command, words: words) else {
       Output.debug(
         "build: leaving the configured command unchanged; it is not a single bare "
@@ -118,6 +91,14 @@ public enum Build {
     if command.contains("-cas-path") {
       return command
     }
+    let system = SwiftPM.optionValue("--build-system", in: words)
+    var resolvedFlags =
+      flags
+      ?? SwiftPM.compileCacheArguments(
+        packagePath: SwiftPM.optionValue("--package-path", in: words),
+        buildSystem: system ?? "native")
+    guard !resolvedFlags.isEmpty else { return command }
+    if flags == nil, system == nil { resolvedFlags += ["--build-system", "native"] }
     // The command string runs through `/bin/sh -c`, so each appended flag is
     // single-quoted; the CAS path under the user's home may contain characters the
     // shell would otherwise split or expand.

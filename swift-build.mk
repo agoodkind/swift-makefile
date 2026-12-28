@@ -22,7 +22,7 @@ ifneq ($(strip $(SWIFT_MK_REQUIRED_SETTINGS)),)
 .PHONY: swift-mk-required-settings
 swift-mk-required-settings: swift-mk-bin
 	@"$(SWIFT_MK_BIN)" required-settings "$(or $(firstword $(MAKECMDGOALS)),build)"
-generate verify-build verify-test verify-quality: | swift-mk-required-settings
+generate verify-build verify-test: | swift-mk-required-settings
 endif
 
 # Optional signature verification. A consumer opts in by setting the variables.

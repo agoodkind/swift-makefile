@@ -115,6 +115,27 @@ extension EnvironmentSerialized {
     }
 
     @Test
+    static func sourceChecksRunWithoutAProjectOrSigningTeam() throws {
+      try withRepository(tracked: ["Sources/App.swift"]) { _ in
+        let saved = Environment.snapshot([
+          "SWIFT_MK_REQUIRED_SETTINGS", "DEVELOPMENT_TEAM", "SWIFT_GENERATE_CMD",
+          "SWIFT_MK_GENERATED", "SWIFT_LOG_AUDIT_CMD",
+        ])
+        defer { saved.restore() }
+        setenv("SWIFT_MK_REQUIRED_SETTINGS", "DEVELOPMENT_TEAM", 1)
+        unsetenv("DEVELOPMENT_TEAM")
+        unsetenv("SWIFT_MK_GENERATED")
+        setenv("SWIFT_GENERATE_CMD", "/usr/bin/false", 1)
+        setenv("SWIFT_LOG_AUDIT_CMD", "/usr/bin/false", 1)
+        setenv("SWIFT_FORMAT", "/usr/bin/true", 1)
+        setenv("SWIFTLINT", "/usr/bin/true", 1)
+        #expect(Lint.runLint(context: .current()))
+        #expect(!Lint.runTest(context: .current()))
+        #expect(Env.get("SWIFT_MK_GENERATED").isEmpty)
+      }
+    }
+
+    @Test
     static func fullLintRejectsFileFilters() throws {
       try withRepository(tracked: ["Sources/App.swift"]) { _ in
         for key in ["LINT_FILES", "LINT_LINE_RANGES"] {

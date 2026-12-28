@@ -269,7 +269,14 @@ public enum SwiftPM {
       [subcommand] + cacheArguments(for: request) + packageArguments(request)
       + configurationArguments(request) + extra + request.extraArguments
     return BuildLock.withLock {
-      Shell.runForwardingOutput("swift", arguments, environment: request.environment)
+      do {
+        let wrappers = try BuildCache.resolve()?.swiftPMEnvironment() ?? [:]
+        let environment = wrappers.merging(request.environment) { _, explicit in explicit }
+        return Shell.runForwardingOutput("swift", arguments, environment: environment)
+      } catch {
+        Output.error("Cannot prepare the compiler cache: \(error)")
+        return 1
+      }
     }
   }
 

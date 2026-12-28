@@ -83,6 +83,10 @@ public enum TargetMembership {
     guard Lint.ensureGenerated() else {
       return fail(["The project could not be generated."])
     }
+    return inspect(context: context)
+  }
+
+  static func inspect(context: PathContext) -> Bool {
     guard let listed = LintFileList.selected(context: context) else {
       return fail([])
     }

@@ -58,6 +58,50 @@ struct CompileReportTests {
   }
 
   @Test
+  func xcodeCountsReplayDecisionsAndPreservesBuildErrors() {
+    let key = "0~" + String(repeating: "k", count: 88)
+    var report = CompileReport()
+    let start = Data("note: local cache miss for key: \(key)\nnote: replay ".utf8)
+    let rest = Data(
+      """
+      cache hit
+      note: using CAS output pcm: \(key)
+      note: Replay cache miss (in target 'Library' from project 'App')
+      Cache miss
+      note: uploaded CAS output pcm: \(key)
+      error: remote cache lookup failed
+      note: 1 hit / 2 cacheable tasks (50%)
+
+      """.utf8)
+    #expect(report.process(start, verbose: false).isEmpty)
+    let output = report.process(rest, verbose: false)
+    #expect(
+      output
+        == Data("error: remote cache lookup failed\nnote: 1 hit / 2 cacheable tasks (50%)\n".utf8))
+    #expect(report.keys == [key])
+    #expect(report.hits == 1)
+    #expect(report.misses == 1)
+    #expect(report.metrics?.hits == 1)
+    #expect(report.metrics?.misses == 1)
+  }
+
+  @Test(arguments: [true, false])
+  func xcodeControlsRemarksIndependentlyOfSwiftPM(_ verbose: Bool) throws {
+    let activity = try #require(
+      CompilerActivity(
+        executable: "xcodebuild",
+        arguments: ["COMPILATION_CACHE_ENABLE_CACHING=YES", "build"],
+        environment: [
+          "SWIFT_MK_XCODE_CACHE_DIAGNOSTICS": String(verbose),
+          "SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS": String(!verbose),
+        ]))
+    let line = Data("note: replay cache hit\n".utf8)
+    #expect(activity.output(line) == (verbose ? line : Data()))
+    #expect(
+      activity.errors(Data("error: build failed\n".utf8)) == Data("error: build failed\n".utf8))
+  }
+
+  @Test
   func sendsOnlyRepositoryNames() {
     #expect(CompilerActivity.repository(from: "git@github.com:Owner/Repo.git") == "owner/repo")
     #expect(CompilerActivity.repository(from: "https://github.com/Owner/Repo") == "owner/repo")

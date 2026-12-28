@@ -107,10 +107,9 @@ enum SwiftPMTests {
         "-Xswiftc", "/^toolchain",
       ])
     #endif
-    expected.append(contentsOf: ["--build-system", "native"])
+    expected.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job", "--build-system", "native"])
     let suffix = Array(args.suffix(expected.count))
     #expect(suffix == expected, "expected compile-cache flags at end of \(args)")
-    #expect(!args.contains("-Rcache-compile-job"), "diagnostics flag must be absent when unset")
     #expect(!args.contains("-Xcxx"), "C++ CAS flags must be absent when C++ cache is disabled")
   }
 

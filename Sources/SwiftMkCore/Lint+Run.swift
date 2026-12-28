@@ -110,10 +110,14 @@ extension Lint {
   /// masked as a later compile or index-incomplete error. A repo with no
   /// `SWIFT_GENERATE_CMD` is unaffected.
   @discardableResult
-  public static func ensureGenerated(command target: String = "generate") -> Bool {
-    guard RequiredSettings.check(command: target) else {
-      return false
+  public static func ensureGenerated() -> Bool {
+    if Env.get("SWIFT_MK_GENERATED") == "1" || Env.get("SWIFT_GENERATE_CMD").isEmpty {
+      return true
     }
+    return RequiredSettings.check(command: "generate") && generate()
+  }
+
+  static func generate() -> Bool {
     if Env.get("SWIFT_MK_GENERATED") == "1" {
       return true
     }
@@ -139,7 +143,7 @@ extension Lint {
 
   @discardableResult
   public static func runTest(context _: PathContext) -> Bool {
-    guard ensureGenerated(command: "test") else {
+    guard BuildSettings.prepare("test"), generate() else {
       return false
     }
     let command = Env.get("SWIFT_TEST_CMD")
@@ -228,9 +232,6 @@ extension Lint {
   /// without collapsing the visible gate list back into one combined job.
   @discardableResult
   public static func runQualityGuard(context: PathContext) -> Bool {
-    guard RequiredSettings.check(command: "lint") else {
-      return false
-    }
     let preflightResult = Preflight.checkFiles(preflightRequirements())
     guard preflightResult.ok else {
       Output.log("\n1 check failed: preflight")
@@ -255,17 +256,36 @@ extension Lint {
 
   @discardableResult
   public static func runLint(context: PathContext) -> Bool {
+    runLint(context: context, stage: .sources)
+  }
+
+  enum Stage {
+    case sources
+    case build
+    case quality
+  }
+
+  static func runLint(context: PathContext, stage: Stage) -> Bool {
     guard Env.get("LINT_FILES").isEmpty, Env.get("LINT_LINE_RANGES").isEmpty else {
       Output.error("lint: clear LINT_FILES and LINT_LINE_RANGES or run make lint-files.")
       return false
     }
     Output.info("lint: running gate chain")
-    guard runQualityGuard(context: context) else { return false }
-    let gates = Env.words(
-      Env.get(
-        "LINT_GATES",
-        "lint-swiftlint lint-format lint-complexity lint-targets lint-deadcode "
-          + "swiftcheck-extra"))
+    if stage == .build {
+      guard runQualityGuard(context: context) else { return false }
+    } else {
+      guard runBuildToolingAudit(context: context) else { return false }
+    }
+    var gates = ["lint-swiftlint", "lint-format", "lint-complexity"]
+    if stage != .sources || DeadcodeScan.onDiskProject() != nil
+      || (Env.get("SWIFT_GENERATE_CMD").isEmpty
+        && FileManager.default.fileExists(atPath: "Package.swift"))
+    {
+      gates.append("lint-targets")
+    }
+    if stage == .build { gates.append("lint-deadcode") }
+    gates.append("swiftcheck-extra")
+    if stage == .build, !Env.get("SWIFT_LOG_AUDIT_CMD").isEmpty { gates.append("log-audit") }
     let scan = SwiftlintScan(context: context)
     let items = gates.map { gate in
       GateItem(name: gate) {
@@ -276,11 +296,6 @@ extension Lint {
     return failed.isEmpty
   }
 
-  /// Run one named gate in-process, mapping each canonical gate name to its
-  /// in-process function so the whole chain runs in a single process with no
-  /// recursive make and no env hand-off, the way go-mk's build-check runs its
-  /// gates. A name outside the canonical set falls back to a recursive make
-  /// target, so a consumer can still register a custom gate through LINT_GATES.
   static func runGate(
     named gate: String, context: PathContext, scan: SwiftlintScan
   ) -> Bool {
@@ -293,32 +308,28 @@ extension Lint {
     case "lint-complexity":
       return checkComplexity(context: context, scan: scan)
     case "lint-targets":
-      return TargetMembership.run(context: context)
+      return TargetMembership.inspect(context: context)
     case "lint-deadcode":
       return runDeadcode(context: context)
     case "swiftcheck-extra":
       return Swiftcheck.runGate(context: context)
+    case "log-audit":
+      return runLogAudit(context: context)
     default:
-      let make = Env.get("SWIFT_MK_RECURSIVE_MAKE", Env.get("MAKE", "make"))
-      let makeArgs = Env.words(Env.get("SWIFT_MK_RECURSIVE_MAKE_ARGS"))
-      let result = Shell.run(
-        make, makeArgs + [gate], environment: ["_SWIFT_MK_PROVISIONED": "1"])
-      Output.emitStandardOutput(result.combined)
-      if result.status != 0 {
-        Output.error("lint: make \(gate) exited \(result.status)")
-      }
-      return result.status == 0
+      Output.error("lint: unknown gate \(gate)")
+      return false
     }
   }
 
   /// Run every quality check and fail the build if any check fails.
   @discardableResult
   public static func runBuildCheck(context: PathContext) -> Bool {
-    var passed = runLint(context: context)
+    runBuildCheck(context: context, stage: .sources)
+  }
+
+  static func runBuildCheck(context: PathContext, stage: Stage) -> Bool {
+    var passed = runLint(context: context, stage: stage)
     passed = runAudit(context: context) && passed
-    if !Env.get("SWIFT_LOG_AUDIT_CMD").isEmpty {
-      passed = runLogAudit(context: context) && passed
-    }
     return passed
   }
 

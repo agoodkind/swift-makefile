@@ -51,7 +51,9 @@ public enum LintResources {
 
   /// Returns the contents of a file that the compiler embedded in the binary.
   public static func embedded(_ name: String) -> Data? {
-    resources.first { $0.name == name }.map { Data($0.bytes) }
+    if name == "pre-commit.sh" { return Data(PackageResources.pre_commit_sh) }
+    if name == "help.txt" { return Data(PackageResources.help_txt) }
+    return resources.first { $0.name == name }.map { Data($0.bytes) }
   }
 
   public static func interpolatedSwiftlintYAML(

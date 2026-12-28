@@ -106,6 +106,8 @@ let package = Package(
         .embedInCode("Resources/periphery.yml"),
         .embedInCode("Resources/osv-scanner.toml"),
         .embedInCode("Resources/mise.toml"),
+        .embedInCode("Resources/pre-commit.sh"),
+        .embedInCode("Resources/help.txt"),
       ]
     ),
     .executableTarget(

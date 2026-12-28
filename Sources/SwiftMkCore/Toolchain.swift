@@ -30,6 +30,7 @@ public enum Toolchain {
     public let extraSettings: [String: String]
     /// Pass additional xcodebuild flags here, such as -allowProvisioningUpdates.
     public let extraArguments: [String]
+    let cacheArguments: [String]?
 
     public init(
       generator: Generator,
@@ -40,7 +41,8 @@ public enum Toolchain {
       destination: String? = nil,
       derivedDataPath: String? = nil,
       extraSettings: [String: String] = [:],
-      extraArguments: [String] = []
+      extraArguments: [String] = [],
+      cacheArguments: [String]? = nil
     ) {
       self.generator = generator
       self.scheme = scheme
@@ -51,6 +53,7 @@ public enum Toolchain {
       self.derivedDataPath = derivedDataPath
       self.extraSettings = extraSettings
       self.extraArguments = extraArguments
+      self.cacheArguments = cacheArguments
     }
   }
 
@@ -193,9 +196,10 @@ public enum Toolchain {
     func line(_ tool: String, _ arguments: [String]) -> String {
       Output.debug("toolchain: probing \(tool) version")
       let result = Shell.run(tool, arguments)
-      return result.status == 0
-        ? result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        : "\(tool): unavailable"
+      guard result.status == 0 else {
+        return "\(tool) exited with status \(result.status): \(result.combined)"
+      }
+      return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     return [
       line("swift", ["--version"]),
@@ -252,8 +256,10 @@ public enum Toolchain {
     if let derivedDataPath = request.derivedDataPath {
       args.append(contentsOf: ["--derived-data-path", derivedDataPath])
     }
-    if !request.extraArguments.isEmpty || !request.extraSettings.isEmpty {
+    let cache = xcodeCacheArguments(for: request)
+    if !cache.isEmpty || !request.extraArguments.isEmpty || !request.extraSettings.isEmpty {
       args.append("--")
+      args.append(contentsOf: cache)
       args.append(contentsOf: request.extraArguments)
       args.append(contentsOf: settingArguments(request.extraSettings))
     }
@@ -289,8 +295,7 @@ public enum Toolchain {
     if let derivedDataPath = request.derivedDataPath {
       args.append(contentsOf: ["-derivedDataPath", derivedDataPath])
     }
-    args.append(contentsOf: sharedCacheArguments())
-    args.append(contentsOf: xcodeCompilationCacheArguments(for: request))
+    args.append(contentsOf: xcodeCacheArguments(for: request))
     args.append(contentsOf: request.extraArguments)
     args.append(contentsOf: settingArguments(request.extraSettings))
     args.append(contentsOf: resultBundleArguments(request, dir: resultBundleDirectory))
@@ -355,17 +360,20 @@ extension Toolchain {
   /// A case-insensitive value of off, none, 0, or disabled omits that cache's argument.
   /// With SWIFT_MK_POOL=1, package support and module caches use poolLocalCachePath.
   /// Package checkouts use the configured shared location.
-  static func sharedCacheArguments() -> [String] {
+  static func sharedCacheArguments(excluding flags: [String] = []) -> [String] {
     var args: [String] = []
     let isPool = Env.get("SWIFT_MK_POOL") == "1"
     let spm = resolvedSharedCachePath(
       "SWIFT_MK_SPM_CACHE", defaultSubdirectory: "SourcePackages")
     if let spm {
-      args.append(contentsOf: ["-clonedSourcePackagesDirPath", spm])
-      if isPool {
+      if !flags.contains("-clonedSourcePackagesDirPath") {
+        args.append(contentsOf: ["-clonedSourcePackagesDirPath", spm])
+      }
+      if isPool, !flags.contains("-packageCachePath") {
         args.append(contentsOf: ["-packageCachePath", poolLocalCachePath("PackageCache")])
       }
-      if isPool,
+      if isPool, !flags.contains("-disableAutomaticPackageResolution"),
+        !flags.contains("-clonedSourcePackagesDirPath"),
         sharedSourcePackagesCheckoutIsPopulated(spm)
       {
         args.append("-disableAutomaticPackageResolution")
@@ -492,6 +500,9 @@ extension Toolchain {
     let result = Shell.run(command, arguments)
     let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     if result.status != 0 || trimmed.isEmpty {
+      Output.warning(
+        "toolchain: \(command) version probe exited with status \(result.status): "
+          + "\(result.combined)\nUsing \(fallback).")
       return fallback
     }
     return trimmed
