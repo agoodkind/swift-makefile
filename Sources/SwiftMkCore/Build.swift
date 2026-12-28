@@ -30,7 +30,7 @@ public enum Build {
   /// A verified GitHub run checks lint in its quality stage. All other builds run it here.
   /// A release supplies its command directly to keep nested Make invocations independent.
   public static func gateAndBuild(command: String? = nil) -> Int32 {
-    guard SigningBuildConfig.checkSigningPreflight() else {
+    guard RequiredSettings.check(command: "build") else {
       return missingBuildCommandStatus
     }
     if CIProof.live.isValid(environment: ProcessInfo.processInfo.environment) {

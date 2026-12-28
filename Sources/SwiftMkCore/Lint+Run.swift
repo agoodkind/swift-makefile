@@ -110,8 +110,8 @@ extension Lint {
   /// masked as a later compile or index-incomplete error. A repo with no
   /// `SWIFT_GENERATE_CMD` is unaffected.
   @discardableResult
-  public static func ensureGenerated() -> Bool {
-    guard SigningBuildConfig.checkSigningPreflight() else {
+  public static func ensureGenerated(command target: String = "generate") -> Bool {
+    guard RequiredSettings.check(command: target) else {
       return false
     }
     if Env.get("SWIFT_MK_GENERATED") == "1" {
@@ -139,8 +139,7 @@ extension Lint {
 
   @discardableResult
   public static func runTest(context _: PathContext) -> Bool {
-    guard ensureGenerated() else {
-      Output.emitStandardError("test: SWIFT_GENERATE_CMD failed; not compiling\n")
+    guard ensureGenerated(command: "test") else {
       return false
     }
     let command = Env.get("SWIFT_TEST_CMD")
@@ -229,8 +228,7 @@ extension Lint {
   /// without collapsing the visible gate list back into one combined job.
   @discardableResult
   public static func runQualityGuard(context: PathContext) -> Bool {
-    guard SigningBuildConfig.checkSigningPreflight() else {
-      Output.log("\n1 check failed: preflight")
+    guard RequiredSettings.check(command: "lint") else {
       return false
     }
     let preflightResult = Preflight.checkFiles(preflightRequirements())

@@ -104,9 +104,7 @@ public enum GatedBuild {
     // (1) Write the bundled gate configs into the checkout, so a fresh checkout that
     // never ran `make` has byte-identical configs before the gate reads them.
     LintResources.ensure(context: request.context)
-    // (2) Signing preflight: a consumer that requires signing must resolve a team
-    // before the compile, the same precondition `make build` enforces.
-    guard SigningBuildConfig.checkSigningPreflight() else {
+    guard RequiredSettings.check(command: "build") else {
       return Toolchain.gateFailureStatus
     }
     // (3) The fixed hard gate. (4) On failure, skip the compile and stop nonzero.

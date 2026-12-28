@@ -64,7 +64,10 @@ release-meta:
 		echo "marketing_version=$$marketing_version"; \
 	} >> "$$out"
 
-release-build:
+release-build: $(if $(strip $(SWIFT_MK_REQUIRED_SETTINGS)),swift-mk-bin,)
+ifneq ($(strip $(SWIFT_MK_REQUIRED_SETTINGS)),)
+	@"$(SWIFT_MK_BIN)" required-settings release-build
+endif
 	@if [ -z "$(strip $(SWIFT_MK_RELEASE_BUILD_CMD))" ]; then \
 		echo "release-build: set SWIFT_MK_RELEASE_BUILD_CMD to populate $(SWIFT_MK_DIST_DIR)/" >&2; \
 		exit 1; \

@@ -18,8 +18,12 @@ SWIFT_MK_SIGNING_XCCONFIG_CMD = DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" CODE_SIGN
 SWIFT_MK_SIGNING_XCCONFIG_KEYCHAIN_CMD = DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" CODE_SIGN_IDENTITY="$(CODE_SIGN_IDENTITY)" CODE_SIGN_STYLE="$(CODE_SIGN_STYLE)" $(SWIFT_MK_SIGN_KEYCHAIN_ENV) "$(SWIFT_MK_BIN)" signing-xcconfig
 SWIFT_MK_SIGNING_XCCONFIG_SELECTED_CMD = $(if $(strip $(CODE_SIGN_KEYCHAIN)$(SWIFT_MK_SIGN_KEYCHAIN)),$(SWIFT_MK_SIGNING_XCCONFIG_KEYCHAIN_CMD),$(SWIFT_MK_SIGNING_XCCONFIG_CMD))
 SWIFT_MK_SIGNING_PRELUDE = xcc=""; if [ -n "$(strip $(SWIFT_MK_BIN))" ] && [ -x "$(SWIFT_MK_BIN)" ]; then xcc="$(SWIFT_MK_SHELL_COMMAND_SUBST)($(SWIFT_MK_SIGNING_XCCONFIG_SELECTED_CMD) 2>/dev/null || true)"; fi; if [ -n "$$xcc" ]; then if [ -n "$${XCODE_XCCONFIG_FILE:-}" ]; then echo "swift-build.mk: XCODE_XCCONFIG_FILE already set ($${XCODE_XCCONFIG_FILE}); leaving it, not applying swift-mk signing" >&2; else export XCODE_XCCONFIG_FILE="$$xcc"; fi; fi;
-SWIFT_MK_SIGNING_PREFLIGHT = "$(SWIFT_MK_BIN)" signing-preflight
-SWIFT_MK_SIGNING_REQUIRED = $(strip $(SWIFT_MK_VERIFY_XCCONFIG)$(if $(filter 1,$(SWIFT_MK_REQUIRE_SIGNING)),1,))
+ifneq ($(strip $(SWIFT_MK_REQUIRED_SETTINGS)),)
+.PHONY: swift-mk-required-settings
+swift-mk-required-settings: swift-mk-bin
+	@"$(SWIFT_MK_BIN)" required-settings "$(or $(firstword $(MAKECMDGOALS)),build)"
+generate verify-build verify-test verify-quality: | swift-mk-required-settings
+endif
 
 # Optional signature verification. A consumer opts in by setting the variables.
 # Unset means no verification, so these never disturb an existing build. The
@@ -172,13 +176,15 @@ verify-quality: swift-mk-bin
 # The order-only prerequisite checks the engine without invalidating the record.
 # When Make generates sources, SWIFT_MK_GENERATED prevents a second generation.
 .SECONDEXPANSION:
+ifneq ($(strip $(SWIFT_MK_REQUIRED_SETTINGS)),)
+$(SWIFT_MK_FRESH_RECORD): | swift-mk-required-settings
+endif
 $(SWIFT_MK_FRESH_RECORD): $$(SWIFT_MK_FRESH_INPUTS) $(MAKEFILE_LIST) $(SWIFT_MK_FRESH_KEY_FILE) | swift-mk-bin
 	@if [ -z "$(SWIFT_MK_FRESH_FORCE)" ] && "$(SWIFT_MK_BIN)" build-fresh check $(SWIFT_MK_FRESH_ARGS); then \
 		echo "swift-build.mk: build up to date, skipping (FORCE=1 to rebuild)"; \
 		$(SWIFT_MK_TOUCH_RECORD); \
 	else \
 		$(SWIFT_MK_SIGNING_PRELUDE) \
-			$(if $(SWIFT_MK_SIGNING_REQUIRED),$(SWIFT_MK_SIGNING_PREFLIGHT) && ,) \
 			$(if $(strip $(SWIFT_GENERATE_CMD)),$(SWIFT_GENERATE_CMD) &&,) \
 			$(SWIFT_MK_VERIFY_SETTINGS_CMD) \
 			$(if $(strip $(SWIFT_GENERATE_CMD)),SWIFT_MK_GENERATED=1 ,)"$(SWIFT_MK_BIN)" build \
@@ -201,11 +207,11 @@ else
 endif
 endif
 
-generate: $(if $(SWIFT_MK_SIGNING_REQUIRED),swift-mk-bin,)
+generate:
 ifeq ($(strip $(SWIFT_GENERATE_CMD)),)
 	@echo "generate: no generate command configured"; exit 0
 else
-	@$(if $(SWIFT_MK_SIGNING_REQUIRED),$(SWIFT_MK_SIGNING_PREFLIGHT) && ,)$(SWIFT_GENERATE_CMD)
+	@$(SWIFT_GENERATE_CMD)
 endif
 
 deploy: build

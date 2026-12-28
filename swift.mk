@@ -627,7 +627,10 @@ export SWIFT_MK_SIGN_IDENTITY
 export SWIFT_MK_SIGN_KEYCHAIN
 export SWIFT_MK_SIGN_TEAM
 export SWIFT_MK_SIGN_STYLE
-export SWIFT_MK_REQUIRE_SIGNING
+export SWIFT_MK_REQUIRED_SETTINGS
+ifneq ($(strip $(SWIFT_MK_REQUIRED_SETTINGS)),)
+export $(SWIFT_MK_REQUIRED_SETTINGS)
+endif
 export SWIFT_MK_VERIFY_XCCONFIG
 # A consumer builds via Xcode when it declares a scheme or Xcode container.
 # A plain SwiftPM package declares neither.
