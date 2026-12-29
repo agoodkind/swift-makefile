@@ -1,13 +1,13 @@
 {
-  "originHash" : "162812f168276bf27833382a72aa99fd2b30ea331c5a4eb77e3bd63eb9724e10",
+  "originHash" : "1e7e1cad3c0b11dd5953b32fba50d10d99a590a0ceb2f1c7e695caf491af1efe",
   "pins" : [
     {
       "identity" : "aexml",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tadija/AEXML.git",
       "state" : {
-        "revision" : "d2083adcf4d1383c858f5d3d0f24256459d3f59a",
-        "version" : "4.7.4"
+        "revision" : "a9d755395a009f27fcb3b78461ecfc444787f019",
+        "version" : "4.8.0"
       }
     },
     {
@@ -104,8 +104,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tuist/XcodeProj.git",
       "state" : {
-        "revision" : "a97494b14b5ba3184b48c050d034c7534356e0ae",
-        "version" : "9.17.8"
+        "revision" : "87947e73e6a66f0c9b7c36e7840f6a37e2fbf719",
+        "version" : "9.17.10"
       }
     }
   ],
