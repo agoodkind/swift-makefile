@@ -1,0 +1,18 @@
+// swift-tools-version: 6.0
+//
+//  Package.swift
+//  ScaffoldSample
+//
+//  Created by Alexander Goodkind <alex@goodkind.io> on 2026-12-27.
+//  Copyright © 2026, all rights reserved.
+//
+
+import PackageDescription
+
+// MARK: - Package
+
+let package = Package(
+  name: "ScaffoldSample",
+  platforms: [.macOS(.v15)],
+  targets: [.executableTarget(name: "ScaffoldSample", path: "Sources")]
+)

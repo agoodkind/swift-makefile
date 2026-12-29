@@ -1,308 +1,76 @@
 # swift-makefile
 
-`swift-makefile` provides shared Make targets, shared lint policy, shared baseline policy, a shared SwiftSyntax analyzer, and shared update scripts for Swift repos.
+Use `swift-mk` to build Swift packages and Xcode projects with shared lint, compiler caching, signing and CI rules. Each project keeps its product commands in its own Makefile. Run `make help` from the project directory to list the shared commands.
 
-Provided AS IS under the MIT License with no warranty. See [LICENSE](LICENSE).
+## Set up a project
 
-## Architecture
+Use an Apple silicon Mac with Xcode, Git, Bash and GNU Make. Install Tuist or XcodeGen if the project uses it. The Linux release supports CI tasks such as change detection and release metadata.
 
-Each subsystem has a present-tense overview under `docs/<area>/overview.md` that links to the source and test holding each detail, so the docs track the code.
+1. Open the project directory in a Git checkout. For a repository with several projects, select the directory that contains the Swift package or Xcode project.
+2. Run the [scaffold installer](scaffold.sh) to preview the files the engine would write.
 
-- [Build](docs/build/overview.md) covers the two chokepoints, the CLI-not-library rationale, the per-worktree build lock, the consumer toolchain contract, and the routing enforcement.
-- [Build gate](docs/gate/overview.md) covers local build checks, the in-process receipt, and the direct-toolchain audit.
-- [Dead-code gate](docs/deadcode/overview.md) covers the two scans, the engine-derived coverage build and its owned settings, the shared prebuild seam, the index-completeness check, and the coverage-completeness check.
-- [Signing](docs/signing/overview.md) covers the single-source-of-truth xcconfig override, inferred style, and post-build signing and notarization.
-- [Caching](docs/caching/overview.md) covers the engine-owned cache plan and the compile-cache stores.
-- [Consumer fetch](docs/fetch/overview.md) covers the bootstrap source, the one engine snapshot extracted into `.make`, and the smoke test every consumer's `swift-mk` build depends on.
-- [CI](docs/ci/overview.md) covers the reusable workflows, the required gate set, the skip detector, pool routing, hosted fallback, outage backstops, and the non-overridable OSV policy.
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/agoodkind/swift-makefile/main/scaffold.sh | bash -s -- --dry-run
+   ```
 
-## Files
+3. Repeat the command without `--dry-run`. The engine creates the [project Makefile](Sources/SwiftMkCore/Resources/scaffold/Makefile.tmpl) and [bootstrap rules](bootstrap.mk). It writes workflow callers at the Git root and project settings in the selected directory.
+4. Declare required settings in `SWIFT_MK_REQUIRED_SETTINGS`. Set shared values in the shell environment. Keep product identifiers and project commands in the repository. See [signing](docs/signing/overview.md) for local overrides and identity selection.
+5. Run `make build`, then `make test`. Review the generated files before committing them.
 
-- `swift-mk` is a Swift command-line program that carries the shared lint, baseline, gate, and notice logic. It builds from the root SwiftPM package: the `SwiftMkCore` library holds the logic, the `SwiftMkCLI` executable wraps it, and the package produces the `swift-mk` product using `apple/swift-argument-parser`. `scripts/swift-mk-build.sh` builds and caches the binary at `.make/swift-mk`, and `swift.mk` invokes it.
-- `Sources/SwiftMkCore/` holds the shared lint, baseline, gate, and notice logic.
-- `bootstrap.mk` is the committed stub a consumer includes. It obtains the provisioning helper and runs it to populate `.make/`.
-- `swift.mk` defines the shared public targets.
-- `swift-build.mk` defines shared build, run, generate, clean, deploy, and install targets from consumer-provided commands.
-- `swift-release.mk` defines shared release wrapper targets from consumer-provided commands.
-- `xcconfig.mk` renders `*.template` files into `Derived/Generated/$(TARGET_NAME)/` for Tuist projects that treat one or more xcconfig files as the source of truth. The consumer Makefile `-include`s its xcconfig files, lists the keys it wants exposed (`XCCONFIG_EXPORTED_VARS`), points at its templates dir (`XCCONFIG_TEMPLATES_DIR`), and lists target names (`XCCONFIG_GENERATOR_TARGETS`). The `xcconfig-generate-config` target renders once per target; `xcconfig-generate-project` chains that into `tuist generate --no-open` so the glob inside `Project.swift` finds the generated files. Templates use `[[KEY]]` substitutions. See `swift-mk render-batch --help` for the underlying renderer.
-- `swift-app.mk` defines shared macOS app packaging for an app that ships as a signed `.app` inside a `.dmg`. A consumer loads it with `SWIFT_MK_MODULES := swift-build.mk swift-app.mk`, sets `SWIFT_APP_NAME` plus a few `SWIFT_APP_*` overrides, and gets `app`, `dmg`, and `release-assets`. `swift-build.mk` still owns `build`; `swift-app.mk` owns everything after the build. The build line stays the consumer's `SWIFT_BUILD_CMD`. Framework-specific packaging, such as an auto-update framework's nested code signing or update feed, stays in the consumer, which signs nested code through the generic `codesign-run` primitive. See the header of `swift-app.mk` for the full variable surface.
-- `scripts/` holds only the bash bootstrap, fetch, build, and distribution layer that runs before the binary exists: `swift-mk-fetch-one.sh`, `swift-mk-build.sh`, `swift-mk-sync.sh`, `swift-mk-fleet-update.sh`, `install-hooks.sh`, `release-checksums.sh` (the release checksum helper), and `release-build.sh` (the release dmg build hook).
-- `swiftcheck/` contains the shared SwiftSyntax analyzer package.
+A later scaffold run repairs the bootstrap rules, workflow permissions, ignore patterns and marked instructions. It warns before keeping a customized Makefile. Run `swift-mk scaffold --directory safari --dry-run` to preview changes for a nested project.
 
-## Install
-
-A consumer builds `swift-mk`, the full engine, from source at `.make/swift-mk`. The engine runs the lint, build, and dead-code gates.
-
-`swift-mk-maint` is a separate, smaller maintenance binary from the same package. It does not include the code index library. A typical host is a CI pool runner that only needs to self-update and prune caches.
-
-Each release publishes signed, notarized dmg files for Apple Silicon (arm64):
-
-| Asset | Contents |
-|---|---|
-| `swift-mk-maint_darwin_arm64.dmg` | `swift-mk-maint` |
-| `swift-mk-engine_darwin_arm64.dmg` | `swift-mk`, `swiftcheck-extra` and the lint configuration files |
-
-`swift-mk` reads its lint config files from bundle folders next to the executable.
-
-[install.sh](install.sh) downloads the maintenance dmg from the latest release, checks the notarization staple and Developer ID team, and installs `swift-mk-maint` into `$XDG_BIN_HOME` or `$HOME/.local/bin`.
-
-Install `swift-mk-maint` on an Apple Silicon Mac:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/agoodkind/swift-makefile/main/install.sh | bash
-```
-
-To select a release tag with `--version` or an install folder with `--bin-dir`, pass flags through `bash -s --`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/agoodkind/swift-makefile/main/install.sh | bash -s -- --version <TAG> --bin-dir <DIR>
-```
-
-`swift-mk-maint` provides only these maintenance commands:
+## Build and check changes
 
 | Command | Behavior |
-|---|---|
-| `swift-mk-maint version` | Prints the installed release tag. |
-| `swift-mk-maint update check` | Reports whether a newer release exists. |
-| `swift-mk-maint update apply` | Verifies the new release's Developer ID signature and staple, then replaces the running binary in place. |
-| `swift-mk-maint cache prune --path <dir> --max-bytes <n>` | Deletes the oldest entries by modification time from a cache folder until the folder is under the byte cap. |
+| --- | --- |
+| `make build` | Check required settings, generate the project, run the build checks and compile when the inputs change. |
+| `make build FORCE=1` | Repeat the build even when the stamp is current. |
+| `make check` or `make lint` | Check the source tree without requiring local signing credentials. |
+| `make fmt` | Format app and test sources. |
+| `make lint-diff` | Check staged changes. |
+| `make lint-files LINT_FILES="Sources/App.swift"` | Check selected files. |
+| `make lint-targets` | Check that Swift paths agree with build targets. |
+| `make lint-deadcode` | Build an index and check for unused declarations. |
+| `make test` | Prepare the project and run tests. |
+| `make verify` | Run the verification build, tests and quality stage in order. |
+| `make install-hooks` | Install the staged lint check in the repository's Git hook directory. |
 
-The `update` command also works with another repository's dmg release when the caller passes `--repo`, `--asset`, and `--target`.
+The [build commands](docs/build/overview.md) support custom product steps. The [stamp rules](docs/build/freshness.md) explain when Make skips a build. The [build gate](docs/gate/overview.md) explains how Git selects files and which rules apply to tests.
 
-## Public targets
+Declare generated files with `SWIFT_MK_GENERATE_OUTPUTS`. Each check accepts its own comma-separated path patterns.
 
-Build and lifecycle:
+| Check | Setting |
+| --- | --- |
+| SwiftLint and complexity | `SWIFTLINT_EXCLUDE_PATHS` |
+| Swift formatting | `SWIFT_FORMAT_EXCLUDE_PATHS` |
+| Target membership | `LINT_TARGETS_EXCLUDE_PATHS` |
+| [Dead code](docs/deadcode/overview.md) | `PERIPHERY_EXCLUDE_PATHS` |
+| SwiftSyntax rules | `SWIFTCHECK_EXTRA_EXCLUDE_PATHS` |
 
-- `make build`
-- `make generate`
-- `make clean`
-- `make run`
-- `make deploy`
-- `make install`
-- `make check`
-- `make build-check`
-- `make test`
-- `make analyze`
-- `make audit`
+For example, `unrouted_build_tooling:Sources/Toolchain\.swift` excludes one rule for the matching file. Other rules still check that file.
 
-Lint:
+## Maintain lint baselines
 
-- `make lint`
-- `make fmt`
-- `make lint-tools`
-- `make lint-swiftlint`
-- `make lint-format`
-- `make lint-complexity`
-- `make lint-deadcode`
-- `make swiftcheck-extra`
-- `make lint-files LINT_FILES=...`
-- `make lint-diff`
+SwiftLint, complexity, Periphery and the custom analyzer compare findings against separate JSON Lines baselines. A baseline update requires `BASELINE_CONFIRM=1` and a valid `BASELINE_TOKEN`. Keep the token out of logs.
 
-Baselines, one file per gate:
+- Run `make baseline-prune-fixed` to remove findings that no longer occur.
+- Run `make baseline-accept-new` to accept new findings after review.
+- Run `make lint-swiftlint-scope RULE=<rule_id>` to inspect one rule. Use `make lint-swiftlint-baseline-scope` with the rule to update only that scope.
 
-- `make baseline`, `make baseline-prune-fixed`, `make baseline-accept-new`
-- `make lint-swiftlint-baseline`, `make lint-swiftlint-baseline-prune-fixed`, `make lint-swiftlint-baseline-accept-new`
-- `make lint-complexity-baseline`, `make lint-complexity-baseline-prune-fixed`, `make lint-complexity-baseline-accept-new`
-- `make lint-deadcode-baseline`, `make lint-deadcode-baseline-prune-fixed`, `make lint-deadcode-baseline-accept-new`
-- `make swiftcheck-extra-baseline`, `make swiftcheck-extra-baseline-prune-fixed`, `make swiftcheck-extra-baseline-accept-new`
+## Maintain the engine
 
-Per-rule scoped SwiftLint baselining:
+The [installer](docs/fetch/overview.md) selects a released binary and verifies it before installation. Run `make smoke-fetch` to check a fresh download without replacing the working copy. Run `make update-swift-mk` to refresh the installation.
 
-- `make lint-swiftlint-scope RULE=<rule_id>` runs and gates one SwiftLint rule.
-- `make lint-swiftlint-baseline-scope RULE=<rule_id>` writes a token-gated scoped baseline and refuses to run unscoped.
-- `make lint-swiftlint-baseline-scope-accept-new RULE=<rule_id>` accepts new findings for the scoped rule.
+For engine development, set `SWIFT_MK_DEV_DIR` to the absolute path of a local swift-makefile checkout. The engine repository selects its own checkout. Run `make check`, `make build` and `make test` before submitting a change.
 
-Distribution and fleet:
+The [cache settings](docs/caching/overview.md) control compiler and dependency reuse.
 
-- `make update-swift-mk`
-- `make update-consumers`
-- `make update-consumers-dry-run`
-- `make smoke-fetch`
+## Update workflow callers
 
-## Shared policy
+Run `swift-mk ci --help` to list the commands that the [CI and release workflows](docs/ci/overview.md) use. Both macOS runner attempts call [the shared verification workflow](.github/workflows/_verify.yml).
 
-- SwiftLint configuration lives in `.swiftlint.yml`. It enables the `no_magic_numbers` rule.
-- swift-format configuration lives in `.swift-format`.
-- Periphery configuration lives in `.periphery.yml`.
-- `swiftcheck-extra` reports logging, type, lifecycle, cleanup, sleep, task, and fatal-exit violations.
+1. Replace the Extra Targets job with project-specific jobs in the caller. Remove the `targets` and `extra-targets` inputs.
+2. Use the workflow logs to investigate failures. The `ci-diagnostics` label does not start a watcher or uploads diagnostic reports.
+3. Remove `candidate-tag` and `candidate-asset-pattern` from release callers. Remove the emergency commit inputs `source-sha` and `allow-source-sha` as well. Select the branch or tag when starting the release and choose the release track.
 
-### Dead-code coverage of Xcode targets
-
-The dead-code gate scans the Swift package and, when the repository declares an Xcode build, every Xcode target. It builds a fresh coverage index through `Toolchain.buildCoverage`, then passes no scan configuration and no build settings to Periphery. A consumer with an Xcode project wires these values:
-
-- Include `bootstrap.mk` and the `swift-build.mk` module.
-- Set `SWIFT_XCODE_GENERATOR` to `tuist` or `xcodegen`, set `SWIFT_XCODE_SCHEME`, and set either `SWIFT_XCODE_WORKSPACE` or `SWIFT_XCODE_PROJECT`.
-- Set `SWIFT_XCODE_COVERAGE_CONFIGURATION` when coverage should build a configuration other than Debug, and set `SWIFT_XCODE_BUILD_SETTINGS` for extra `KEY=value` build settings.
-- Set `SWIFT_GENERATE_CMD` when the project needs a custom generation command. When `SWIFT_GENERATE_CMD` is unset, the gate runs `xcodegen generate` for a `project.yml` or `tuist generate` for a `Project.swift` or `Workspace.swift`.
-- Set `SWIFT_XCODE_PREBUILD_CMD` when the build needs a step before xcodebuild, such as building a native library the project links. The engine runs it before every xcodebuild it drives, so the coverage build and the normal build share one prep step.
-
-The coverage build writes a compiler index store under `SWIFT_MK_DERIVED_DATA`, and swift-mk disables signing and the local Xcode compilation cache for that coverage build. `SWIFT_MK_DERIVED_DATA` defaults to `$(CURDIR)/.derived-data`; add it to `.gitignore`. Schemes and supported platforms come from the generated Xcode container, and schemes whose name is a Swift package target are excluded from the Xcode scan because the package scan already covers them.
-
-The gate fails with a message naming the cause when a repository declares an Xcode project it cannot scan:
-
-- A `Project.swift`, `Workspace.swift`, or `project.yml` is present but no project was generated.
-- An Xcode project is present but the coverage build fails.
-- No index store exists under `SWIFT_MK_DERIVED_DATA` after the build.
-- No Xcode schemes resolve to scan.
-
-A repository with only a `Package.swift` is scanned as a Swift package and needs none of this.
-
-### Baselines
-
-Each of the four lint gates keeps its own baseline file:
-
-- `.swiftlint-baseline.txt` for the `swiftlint` gate.
-- `.swiftlint-complexity-baseline.txt` for the complexity gate.
-- `.periphery-baseline.txt` for the dead-code gate.
-- `.swiftcheck-extra-baseline.txt` for the `swiftcheck-extra` gate.
-
-The baseline diff gate fails only on findings that are absent from the baseline. Baseline mutation is guarded by `BASELINE_CONFIRM=1` together with `BASELINE_TOKEN` matching the slugified output of `BASELINE_TOKEN_CMD`.
-
-### Per-rule scoped baselining
-
-The multi-rule `swiftlint` gate supports scoping to one rule. Set `RULE=<rule_id>` or `SWIFTLINT_BASELINE_SCOPE_PATTERN=<regex>` to select a single SwiftLint rule by its trailing `(rule_id)` tag. A scoped baseline write preserves every out-of-scope row unchanged. The scoped baseline write target refuses to run when no scope is given.
-
-### Update notices and auto-baseline
-
-`notices.txt` holds append-only records as `id<TAB>directive<TAB>summary`. A directive is either `-` for an announcement or `GATE=swiftlint RULE=<id>` for an auto-baseline scope. `swift-mk notice` runs as an order-only prerequisite of `lint`. For a notice whose directive is not yet applied, it auto-baselines only that rule's existing findings and asks the reader to review and commit the result. Applied notice ids are recorded in the committed `.swift-mk-applied-notices`, one id per line; commit it so a fresh checkout does not re-grandfather later violations. The last printed notice id is recorded in the gitignored `.make/.swift-mk-notice-seen`.
-
-## Build architecture
-
-The engine runs every build through one of two chokepoints, so the gate, the build lock, and the shared cache flags apply in one place. `Toolchain` is the one site that runs `xcodebuild`. `SwiftPM` is the one site that runs `swift build`, `swift test`, and `swift run`. [docs/build/overview.md](docs/build/overview.md) covers the chokepoints, the CLI-not-library rationale, the per-worktree build lock, and the routing enforcement.
-
-## Build caching
-
-- `SWIFT_MK_SWIFT_CACHE` defaults to `auto` and is the shared local Swift cache policy for SwiftPM and Xcode builds.
-- A standard SwiftPM consumer gets zero-shot cache adoption because the default `SWIFT_BUILD_CMD` and `SWIFT_TEST_CMD` include `SWIFT_MK_SWIFTPM_CACHE_ARGS`.
-- A standard Xcode consumer gets zero-shot cache adoption because the canonical `SWIFT_XCODE_SCHEME` path adds `SWIFT_MK_XCODEBUILD_ARGS` to build and test commands.
-- A custom SwiftPM consumer gets one-shot adoption by appending `$(SWIFT_MK_SWIFTPM_CACHE_ARGS)` to its `swift build` and `swift test` commands.
-- A custom Xcode consumer gets one-shot adoption by appending `$(SWIFT_MK_XCODEBUILD_ARGS)` to normal `swift-mk toolchain build` or `toolchain test` calls, and `$(SWIFT_MK_XCODEBUILD_NO_CACHE_ARGS)` to dead-code, analyzer, or compiler-log builds that need fresh index/log output.
-- `SWIFT_MK_SWIFTPM_CACHE` and `SWIFT_MK_XCODE_CACHE` override the SwiftPM-specific and Xcode-specific cache policies when one build surface needs different behavior.
-- `SWIFT_MK_XCODE_CACHE_DIAGNOSTICS=1` enables compilation-cache diagnostic remarks for `xcodebuild` paths.
-- `SWIFT_MK_SWIFTPM_CACHE_ARGS` defaults to the supported shared SwiftPM cache flags exposed by the local toolchain.
-- `swift build` LLVM compilation caching is on by default, the SwiftPM peer of the Xcode compilation cache: the engine enables it on any toolchain that supports the flag (Swift 6.3+), so a consumer sets nothing and the engine owns it with no opt-out. [docs/caching.md](docs/caching.md) covers the two cache stores and the cross-runner behavior.
-- `ccache` and `sccache` are C-family compiler-wrapper tools. They are not Swift compilation caches in `swift-makefile`.
-- Shared GitHub Actions CI and release jobs default to `cache-profile: safe`. The safe profile restores dependency caches and build intermediates, including SwiftPM, Tuist, mise, ccache/sccache, `.build`, and Xcode intermediate paths under `build`, `.derived-data`, `DerivedData`, or `Derived`. It does not cache `Products`, `dist`, keychains, provisioning profiles, notarization files, or signed final artifacts.
-- `cache-profile: dependencies` restores only dependency caches. `cache-profile: off` disables the shared cache setup.
-- `cache-version` defaults to `v1` and is the manual namespace for invalidating all canonical caches. Build-intermediate caches also include the selected Xcode version, Swift version, runner OS/arch, build configuration hash, and a weekly epoch.
-- `extra-cache-paths` is additive and should contain only non-secret, non-final-artifact paths that are safe to restore into later CI jobs.
-- Tuist remote cache is opt-in for Tuist consumers. It is not enabled by default here. Projects that want it should configure their Tuist `fullHandle`, enable Xcode caching in `Tuist.swift`, and run `tuist setup cache`.
-
-## Bootstrap
-
-`bootstrap.sh` writes a small SwiftPM consumer `Makefile` and `bootstrap.mk`.
-Consumers that want shared build-style targets must load `swift-build.mk`.
-A macOS app consumer that ships a signed `.app` in a `.dmg` loads
-`swift-build.mk swift-app.mk`, sets `SWIFT_APP_*` config, and does not hand-roll
-its own `app`, `dmg`, or `release-assets` recipes. Framework-specific packaging,
-such as an auto-update framework's nested code signing or update feed, stays in
-the consumer, which signs nested code through the generic `codesign-run` primitive.
-
-After `include bootstrap.mk`, a consumer may append recipes to the shared `help::`
-double-colon target. Standalone `make help` still uses the engine fast path (it
-skips the wider fetch and toolchain probes when `MAKECMDGOALS` is exactly `help`),
-and consumer content after the include still parses. Append a static line or
-delegate to a project tool:
-
-```makefile
-help::
-	@printf '  %-40s %s\n' 'my-target' 'one-line description'
-```
-
-Do not redefine `help` with a single-colon recipe; that conflicts with the engine
-`help::` target.
-
-## CI for consumers
-
-All generic CI lives here as reusable workflows; a consumer's workflow files are thin callers that own only the triggers, a few inputs, and `secrets: inherit`.
-
-CI (`.github/workflows/ci.yml` in the consumer, name it `CI`):
-
-```yaml
-name: CI
-on:
-  pull_request:
-permissions:
-  contents: read
-jobs:
-  ci:
-    uses: agoodkind/swift-makefile/.github/workflows/_ci.yml@main
-    secrets: inherit
-```
-
-`_ci.yml` runs whenever a caller workflow invokes it without applying default-branch filters, so each consumer chooses its own `on:` triggers. The `Verify` gate runs the configured verify build, test, and source-only lint steps, compiling the product once when the consumer configures a build-with-tests and test-without-building pair and twice otherwise. Change detection skips macOS gates on unchanged commits unless the caller sets `skip-unchanged: false`, and `_ci.yml` exports `outputs.changed` for downstream caller jobs.
-
-Key `_ci.yml` inputs: `skip-unchanged` (boolean, defaults to `true`), `wait-for-downstack` (boolean, defaults to `false`; runs CI on stacked pull requests from bottom to top), `extra-targets` (JSON array of optional bespoke make targets run after the shared required jobs), `targets` (legacy alias for `extra-targets`; built-in `build`, `test`, `lint`, `audit`, `build-check`, `quality-guard`, and quality subtargets are filtered out), `setup-target` (make target run before each required job and once before the extra-target batch), `make-args`, `brew-packages`, `runner`, `cache-profile`, `cache-version`, `import-signing-cert` + `signing-identity-name` + `apple-team-id` (real Developer ID builds), `extra-cache-paths`.
-
-Custom consumer jobs can check out `agoodkind/swift-makefile` into `.swift-makefile` and call `./.swift-makefile/.github/actions/ci-gate` to run a built-in gate or any Make target on a prepared runner, or call `./.swift-makefile/.github/actions/release-build` directly after preparing a macOS runner and signing keychain.
-
-Release (`.github/workflows/release.yml` in the consumer):
-
-```yaml
-name: Release
-on:
-  push: { branches: [main] }
-  workflow_dispatch:
-    inputs:
-      release-track:
-        description: Release track
-        default: stable
-        type: choice
-        options: [stable, prerelease]
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
-  artifact-metadata: write
-jobs:
-  release:
-    uses: agoodkind/swift-makefile/.github/workflows/_release.yml@main
-    with:
-      release-on-merge: manual
-      release-track: ${{ inputs.release-track }}
-      signing-identity-name: "Developer ID Application: ... (TEAMID)"
-      apple-team-id: TEAMID
-      notarize-pattern: "*.dmg"
-      sbom-subject-path: "Products/My.app"
-    secrets: inherit
-```
-
-`release-on-merge` defaults to `manual`, so main-branch pushes do not publish. Set it to `prerelease` or `stable` to opt into publishing after a merge. A stable dispatch with no source override releases the selected workflow ref.
-
-`_release.yml` runs meta, build, notarize, publish. The make layer owns the logic through `swift-release.mk`: set `SWIFT_MK_MODULES := swift-build.mk swift-release.mk` and define `SWIFT_MK_RELEASE_BUILD_CMD` to populate `dist/` (the workflow provides `RELEASE_TAG`, `MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`, and signing variables). Signing, notarization, SBOM, and attestations all no-op silently when their secrets or inputs are absent.
-
-A consumer opts in by having `SWIFT_MK_RELEASE_BUILD_CMD` write `dist/checksums.txt` in `shasum -a 256` output format. Each line contains `<64 hex digest>  <file name>`, with file names relative to `dist/`. The notarize job refreshes the checksums after stapling the notarization ticket into the files, which changes their bytes. The publish job verifies the checksums before `make release-publish` uploads the files and fails if any digest differs. Consumers that do not write `checksums.txt` remain unaffected.
-
-Secrets (set per repo; all optional): `APPLE_DEVELOPER_ID_P12_BASE64`, `APPLE_DEVELOPER_ID_P12_PASSWORD`, `APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`.
-
-Verifying release attestations: provenance signed inside a reusable workflow records the CALLED workflow's repository as the signer, so a plain `gh attestation verify <artifact> -R <consumer>` fails with `Error: verifying with issuer "sigstore.dev"`. Pass the signer repo explicitly:
-
-```sh
-gh attestation verify <artifact> -R <owner>/<consumer> --signer-repo agoodkind/swift-makefile
-```
-
-Dependabot automerge (gated on CI success):
-
-```yaml
-name: Dependabot Auto Merge
-on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-jobs:
-  automerge:
-    uses: agoodkind/swift-makefile/.github/workflows/_dependabot-automerge.yml@main
-    permissions:
-      contents: write
-      pull-requests: write
-    secrets: inherit
-```
-
-## Local override
-
-Set `SWIFT_MK_DEV_DIR=$HOME/Sites/swift-makefile` (or your own checkout path) to force a consumer repo to fetch shared files from the local checkout.
-
-## Fleet update
-
-- `make update-consumers-dry-run` prints the selected repos and planned actions.
-- `make update-consumers` copies `bootstrap.mk`, runs `make update-swift-mk`, runs `make help`, and optionally runs the validation target in each selected repo.
+For a runner that only needs updates and cache pruning, run [install.sh](install.sh) on an Apple silicon Mac. It installs `swift-mk-maint`. Run `swift-mk-maint update check` to check the release or `swift-mk-maint cache prune --path <directory> --max-bytes <limit>` to limit a cache.

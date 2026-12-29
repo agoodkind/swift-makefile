@@ -33,10 +33,6 @@ public enum Shell {
 
   /// Number of launch attempts before a spawn failure is treated as terminal.
   private static let maxLaunchAttempts = 5
-  /// The live trace/span keys re-applied over a child's environment overrides so a
-  /// subprocess joins the run trace, driven from the one Correlation.environmentKeys
-  /// list the test suites also share.
-  private static let traceEnvironmentKeys = Correlation.environmentKeys
 
   /// Build and start a process, retrying a spurious launch failure with a fresh
   /// `Process` each attempt. An `NSTask` cannot be relaunched (a second `run()`
@@ -76,12 +72,6 @@ public enum Shell {
     var merged = ProcessInfo.processInfo.environment
     for (key, value) in overrides {
       merged[key] = value
-    }
-    for key in traceEnvironmentKeys {
-      let value = Env.get(key)
-      if !value.isEmpty {
-        merged[key] = value
-      }
     }
     return merged
   }

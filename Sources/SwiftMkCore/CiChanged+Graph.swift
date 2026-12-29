@@ -129,7 +129,7 @@ extension CiChanged {
     return Graph(sources: sources, resourcePrefixes: resources)
   }
 
-  private static func resolvedPaths(_ files: [PBXBuildFile]?, sourceRoot: String) -> [String] {
+  static func resolvedPaths(_ files: [PBXBuildFile]?, sourceRoot: String) -> [String] {
     guard let files else {
       return []
     }

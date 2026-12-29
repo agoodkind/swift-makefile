@@ -13,9 +13,6 @@ import Testing
 
 // MARK: - LintSourceSetTests
 
-/// The hard gate's source discovery: tracked and untracked `.swift` files are
-/// included, git-ignored build output is excluded, nested manifests and tool
-/// scripts are included, and caller-supplied narrowers cannot shrink the set.
 @Suite(.serialized)
 enum LintSourceSetTests {
   @Test
@@ -33,15 +30,11 @@ enum LintSourceSetTests {
   }
 
   @Test
-  static func ignoresCallerNarrowers() throws {
-    // The hard gate must not be narrowable: SWIFTLINT_TARGETS and LINT_FILES that
-    // point elsewhere do not change the discovered set.
+  static func discoversAllFilesBeforeApplyingTheRequestedSubset() throws {
     try withTemporaryGitRepo { root in
-      let saved = Environment.snapshot(["SWIFTLINT_TARGETS", "LINT_FILES", "SWIFT_FORMAT_TARGETS"])
+      let saved = Environment.snapshot(["LINT_FILES"])
       defer { saved.restore() }
-      setenv("SWIFTLINT_TARGETS", "/nonexistent", 1)
       setenv("LINT_FILES", "Untracked.swift", 1)
-      setenv("SWIFT_FORMAT_TARGETS", "/nonexistent", 1)
       let resolved = Set(
         LintSourceSet.resolve(context: PathContext(pwd: root + "/", cwd: root + "/")))
       #expect(resolved.contains("Sources/Tracked.swift"))
@@ -84,16 +77,16 @@ enum LintSourceSetTests {
       manager.changeCurrentDirectoryPath(savedCwd)
       removeTemporary(root)
     }
-    _ = Shell.run("git", ["-C", root, "init", "-q"])
-    // Track only Sources/Tracked.swift and the manifests; leave Untracked.swift and
-    // build/Generated.swift untracked, the latter covered by .gitignore.
-    _ = Shell.run(
+    let initialized = Shell.run("git", ["-C", root, "init"])
+    try #require(initialized.status == 0, "\(initialized)")
+    let staged = Shell.run(
       "git",
       [
         "-C", root, "add", "Sources/Tracked.swift", "Package.swift",
         "Nested/Package.swift", "Tools/Helper.swift",
       ])
-    manager.changeCurrentDirectoryPath(root)
+    try #require(staged.status == 0, "\(staged)")
+    try #require(manager.changeCurrentDirectoryPath(root))
     try body(root)
   }
 }

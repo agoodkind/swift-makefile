@@ -30,17 +30,19 @@ extension Lint {
   /// when named) and filter to the scope.
   static func captureSwiftlintScope(
     rawPath: String, findingsPath: String, context: PathContext
-  ) {
+  ) -> Bool {
     let rule = Env.get("RULE")
     let onlyRules = rule.isEmpty ? [] : [rule]
-    captureSwiftlint(
+    let completed = captureSwiftlint(
       rawPath: rawPath, findingsPath: findingsPath, onlyRules: onlyRules, context: context)
     let scoped = Text.filterScope(Text.readLines(findingsPath), Scope.swiftlintPattern())
     do {
       try Text.writeLines(scoped, to: findingsPath)
     } catch {
       Output.error("swiftlint-scope: could not write \(findingsPath): \(error)")
+      return false
     }
+    return completed
   }
 
   /// Run and gate a single rule against its slice of the swiftlint baseline.
@@ -54,10 +56,15 @@ extension Lint {
     Capture.ensureMakeDir()
     let raw = ".make/swiftlint-scope.raw.out"
     let findings = ".make/swiftlint-scope.out"
-    captureSwiftlintScope(rawPath: raw, findingsPath: findings, context: context)
+    guard captureSwiftlintScope(rawPath: raw, findingsPath: findings, context: context) else {
+      Output.log("lint-swiftlint-scope: FAILED")
+      Output.log(Text.readLines(raw).joined(separator: "\n"))
+      return false
+    }
+    let component = BaselineRunner.scopedComponent(scope: scope, rule: Env.get("RULE"))
     let spec = BaselineSpec(
       findingsPath: findings,
-      baselinePath: Env.get("SWIFTLINT_BASELINE", ".swiftlint-baseline.txt"),
+      baselinePath: Env.get(component.baselineEnv, component.baselineDefault),
       label: "swiftlint",
       excludePattern: swiftlintExclude(),
       scopePattern: scope

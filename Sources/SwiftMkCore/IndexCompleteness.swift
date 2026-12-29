@@ -7,9 +7,12 @@
 //
 
 import Foundation
-import IndexStore
 import PathKit
 import XcodeProj
+
+#if canImport(IndexStore)
+  import IndexStore
+#endif
 
 // MARK: - IndexCompleteness
 
@@ -30,9 +33,7 @@ public enum IndexCompleteness {
     case incomplete(String)
   }
 
-  /// Compare the indexed source files to the expected target sources. On a partial
-  /// index, write the exact missing list to a trace-scoped log and return the
-  /// failure message naming the count and the log path.
+  /// Report the number of missing target sources and save the complete list in a log file.
   public static func verify(
     indexStorePath: String,
     projectPath: String,
@@ -59,7 +60,6 @@ public enum IndexCompleteness {
     let logPath = BuildFailureLog.write(
       output: missing.joined(separator: "\n"),
       logDirectory: Logging.logDirectory,
-      traceID: Logging.correlation.traceID,
       name: "deadcode-index-incomplete")
     return .incomplete(
       incompleteMessage(
@@ -94,16 +94,26 @@ public enum IndexCompleteness {
   /// build wrote. Mirrors periphery's `SourceFileCollector`: non-system units with
   /// a non-empty main file.
   public static func indexedSwiftFiles(indexStorePath: String) throws -> Set<String> {
-    let store = try IndexStore(path: indexStorePath)
-    var files: Set<String> = []
-    for unit in store.units where !unit.isSystem {
-      let mainFile = unit.mainFile
-      if mainFile.hasSuffix(".swift") {
-        files.insert(standardize(mainFile))
+    #if canImport(IndexStore)
+      let store = try IndexStore(path: indexStorePath)
+      var files: Set<String> = []
+      for unit in store.units where !unit.isSystem {
+        let mainFile = unit.mainFile
+        if mainFile.hasSuffix(".swift") {
+          files.insert(standardize(mainFile))
+        }
       }
-    }
-    return files
+      return files
+    #else
+      throw IndexStoreUnavailable()
+    #endif
   }
+
+  #if !canImport(IndexStore)
+    struct IndexStoreUnavailable: Error, CustomStringConvertible {
+      let description = "Run index store analysis on macOS with Xcode."
+    }
+  #endif
 
   /// The absolute `.swift` paths the in-scope targets contain, read from each target's
   /// source build phase through `XcodeProj`. A target is in scope only when the index
@@ -215,7 +225,6 @@ public enum IndexCompleteness {
       workspace.data.children,
       parent: parent,
       containerParent: parent,
-      synchronizedParent: parent,
       into: &paths)
     return paths.filter { $0.hasSuffix(".xcodeproj") }
   }
@@ -224,7 +233,6 @@ public enum IndexCompleteness {
     _ elements: [XCWorkspaceDataElement],
     parent: String,
     containerParent: String,
-    synchronizedParent: String,
     into paths: inout [String]
   ) throws {
     for element in elements {
@@ -236,21 +244,20 @@ public enum IndexCompleteness {
             groupParent: parent,
             containerParent: containerParent))
       case .group(let group):
-        let childSynchronizedParent = resolve(
+        let directory = resolve(
           group.location,
-          groupParent: synchronizedParent,
+          groupParent: parent,
           containerParent: containerParent)
         try collectFileRefs(
           group.children,
-          parent: parent,
+          parent: directory,
           containerParent: containerParent,
-          synchronizedParent: childSynchronizedParent,
           into: &paths)
       #if canImport(XcodeProj, _version: 9.15.0)
         case .fileSystemSynchronizedGroup(let group):
           let directory = resolve(
             group.location,
-            groupParent: synchronizedParent,
+            groupParent: parent,
             containerParent: containerParent)
           var synchronizedPaths: [String] = []
           try collectSynchronizedProjects(in: directory, into: &synchronizedPaths)
@@ -258,7 +265,6 @@ public enum IndexCompleteness {
             group.children,
             parent: directory,
             containerParent: containerParent,
-            synchronizedParent: directory,
             into: &synchronizedPaths)
           var seen: Set<String> = []
           for path in synchronizedPaths where seen.insert(path).inserted {

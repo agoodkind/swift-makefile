@@ -1,9 +1,15 @@
 # Per-worktree build lock
 
-Two builds in one worktree share the same SwiftPM `.build` directory and the same DerivedData. SwiftPM allows one instance per `.build` directory, so an unserialized second build aborts the first and leaves a partial index. [`BuildLock`](../../Sources/SwiftMkCore/BuildLock.swift) serializes every build the engine drives in one worktree behind one advisory `flock`.
+Two build commands in one checkout can modify the same SwiftPM build directory or Xcode DerivedData. An interrupted compilation can leave a partial index and make the [dead code check](../deadcode/overview.md) fail.
 
-Builds in different worktrees stay fully parallel, because the lock file is keyed to the worktree root from `git rev-parse --show-toplevel`. The lock releases when the holding process dies, so a build killed mid-run never wedges it.
+The engine uses an advisory file lock to serialize work that shares those directories. Git identifies the worktree root even when a command starts in a subdirectory. Outside a Git checkout, the engine uses the working directory. The lock file stays outside DerivedData when a coverage build clears its intermediates.
 
-The lock is re-entrant two ways, so the chain of make build, then build-the-dev-tool, then the dev tool calling the engine in process never deadlocks on itself. A depth counter covers a nested call inside one process. An inherited environment marker, carrying the holder's process id and honored only when the worktree root matches and that process is still alive, covers a child process the holder spawned.
+## Nested commands
 
-The lock file lives under `.make`, not inside DerivedData, so the dead-code coverage build's `rm -rf $(SWIFT_MK_DERIVED_DATA)` cannot delete it from under a held lock. The [dead-code gate](../deadcode/overview.md) explains why a partial index must never be scanned.
+A nested operation in the current process reuses the lock. A child process can also reuse it when the inherited marker identifies the current worktree and a process that still exists. For example, a project command can call the engine again to compile a helper without waiting for its own parent.
+
+## Waiting and failures
+
+An independent build in the worktree waits for the lock. Builds in separate worktrees use separate locks and can proceed in parallel. The operating system releases the lock when the last process with an open copy of its file descriptor closes it or exits.
+
+The lock coordinates commands that use the engine. It cannot prevent a separate compiler invocation from modifying the build directory. If the engine cannot open or acquire the lock, it reports the failure and continues without serialization.

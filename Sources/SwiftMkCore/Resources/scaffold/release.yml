@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release-track:
+        description: Release track.
+        type: choice
+        default: prerelease
+        options:
+          - prerelease
+          - stable
+
+permissions:
+  contents: write
+  actions: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  release:
+    name: swift
+    uses: agoodkind/swift-makefile/.github/workflows/_release.yml@main
+    with:
+      release-track: ${{ inputs.release-track }}
+[[DIRECTORY]]    secrets: inherit

@@ -2,160 +2,136 @@
 //  BootstrapHelperRunner.swift
 //  SwiftMkCoreTests
 //
-//  Created by Alexander Goodkind <alex@goodkind.io> on 2026-07-27.
+//  Created by Alexander Goodkind <alex@goodkind.io> on 2026-12-27.
 //  Copyright © 2026, all rights reserved.
 //
 
 import Foundation
+import Testing
 
 @testable import SwiftMkCore
 
+// MARK: - MakeResult
+
+struct MakeResult: Sendable {
+  let output: String
+  let status: Int32
+}
+
 // MARK: - BootstrapHelperRunner
 
-/// Runs `scripts/swift-mk-bootstrap.sh` for the fetch tests, off the cooperative pool.
-enum BootstrapHelperRunner {
-  /// What one helper run produced.
-  struct Result {
-    let stdout: String
-    let stderr: String
-    let status: Int32
-  }
+struct BootstrapHelperRunner: Sendable {
+  static let script = "swift-mk-bootstrap.sh"
+  static let raw = "/scripts/" + script
+  static let repository = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
 
-  /// The repository this test file lives in, so the helper under test is the one in the
-  /// checkout rather than one a consumer fetched.
   static func repositoryRoot() -> String {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .path
+    repository.path
   }
 
-  /// Run the helper with the working directory at `directory` and an environment that
-  /// never inherits a real continuous-integration context.
-  ///
-  /// The run waits for a subprocess, so it happens on a thread of its own rather than on
-  /// the cooperative thread the test body occupies; see `OffPoolWork`.
-  static func run(directory: String, environment: [String: String]) async -> Result {
-    let merged = mergedEnvironment(environment)
-    return await OffPoolWork.run {
-      runBlocking(directory: directory, environment: merged)
+  let directory: URL
+  let server: FetchServer
+  let environment: [String: String]
+
+  static func withConsumer(
+    linux: Bool = false,
+    _ body: (BootstrapHelperRunner) async throws -> Void
+  ) async throws {
+    try await FetchServer.withServer(files: [:]) { server in
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("swift-mk consumer " + UUID().uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer { removeIfPresent(directory.path) }
+      let consumer = try BootstrapHelperRunner(directory: directory, server: server, linux: linux)
+      try await body(consumer)
     }
   }
 
-  /// The helper's environment, with `environment` layered over the defaults.
-  static func mergedEnvironment(_ environment: [String: String]) -> [String: String] {
-    // Reading ProcessInfo.processInfo.environment enumerates the process-wide libc
-    // environ table. Several other suites in this target call setenv/unsetenv
-    // (see TestGlobalLock in GatedBuildHarness.swift), and Swift Testing runs
-    // suites in parallel within this one process, so an unsynchronized read here
-    // can race a concurrent setenv and observe a corrupted or partially-freed
-    // PATH/HOME value. TestGlobalLock is the same lock those setenv call sites
-    // already hold, so this read is now serialized against them.
-    var merged: [String: String] = TestGlobalLock.withLock {
-      [
-        "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
-        "HOME": ProcessInfo.processInfo.environment["HOME"] ?? "",
-        "SWIFT_MK_API_REPO": "agoodkind/swift-makefile",
-        "SWIFT_MK_API_REF": "main",
-        // Snapshot tests pin main to avoid GitHub release discovery.
-        "SWIFT_MK_API_REF_PINNED": "1",
-        "SWIFT_MK_DEV_DIR": "",
-        "SWIFT_MK_MODULES": "",
-        "GITHUB_ACTIONS": "",
-        "GITHUB_RUN_ID": "",
-      ]
+  private init(directory: URL, server: FetchServer, linux: Bool) throws {
+    self.directory = directory
+    self.server = server
+    let tools = directory.appendingPathComponent("tools", isDirectory: true)
+    try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+    let fixtures = Self.repository.appendingPathComponent("Tests/SwiftMkCoreTests/Fixtures")
+    let commands = linux ? ["uname"] : ["codesign", "xcrun"]
+    for name in commands {
+      try Self.install(
+        fixtures.appendingPathComponent("bootstrap-tools.sh"),
+        at: tools.appendingPathComponent(name))
     }
-    for (key, value) in environment {
-      merged[key] = value
-    }
-    return merged
+    try FileManager.default.copyItem(
+      at: Self.repository.appendingPathComponent("bootstrap.mk"),
+      to: directory.appendingPathComponent("Makefile"))
+    let script = try Data(
+      contentsOf: Self.repository.appendingPathComponent("scripts/" + Self.script))
+    server.setRoute(Self.raw, FetchRoute(status: 200, headers: [:], body: Array(script)))
+    let inherited = TestGlobalLock.withLock { ProcessInfo.processInfo.environment }
+    let path = try #require(inherited["PATH"])
+    let home = try #require(inherited["HOME"])
+    environment = [
+      "HOME": home,
+      "PATH": tools.path + ":/usr/bin:/bin:/usr/sbin:/sbin:" + path,
+      "SWIFT_MK_BASE_URL": server.codeloadBase,
+      "SWIFT_MK_RELEASE_BASE": server.codeloadBase,
+      "SWIFT_MK_CODELOAD_BASE": server.codeloadBase,
+      "GITHUB_ACTIONS": "true",
+      "GITHUB_RUN_ID": "1",
+      "FIXTURE_TEAM": "H3BMXM4W7H",
+      "VERIFICATION_LOG": directory.appendingPathComponent("verified").path,
+    ]
   }
 
-  /// Spawn the helper and wait for it. Blocking, so only `run` calls it, and only from a
-  /// thread that is not one of the cooperative pool's.
-  static func runBlocking(directory: String, environment: [String: String]) -> Result {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [repositoryRoot() + "/scripts/swift-mk-bootstrap.sh"]
-    process.currentDirectoryURL = URL(fileURLWithPath: directory)
-    process.environment = environment
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    process.standardOutput = outPipe
-    process.standardError = errPipe
-    do {
+  static func install(_ source: URL, at destination: URL) throws {
+    let manager = FileManager.default
+    try manager.createDirectory(
+      at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try manager.copyItem(at: source, to: destination)
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
+  }
+
+  func file(_ relative: String) -> URL {
+    directory.appendingPathComponent(relative)
+  }
+
+  func writeScript() throws {
+    try Self.install(
+      Self.repository.appendingPathComponent("scripts/" + Self.script),
+      at: file(".make/" + Self.script))
+  }
+
+  func run(
+    _ executable: String,
+    _ arguments: [String],
+    extra: [String: String] = [:]
+  ) async throws -> MakeResult {
+    try await OffPoolWork.run {
+      let process = Process()
+      process.currentDirectoryURL = directory
+      process.executableURL = URL(fileURLWithPath: executable)
+      process.arguments = arguments
+      process.environment = environment.merging(extra) { _, value in value }
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      process.standardError = pipe
       try process.run()
-    } catch {
-      // A spawn that never started has no exit status of its own, so report the
-      // launch failure rather than letting it read as a helper failure.
-      return Result(
-        stdout: "",
-        stderr: "test: could not launch the bootstrap helper: \(error)",
-        status: -1
-      )
-    }
-    // Drain both pipes concurrently. A pipe's kernel buffer is bounded (about
-    // 64 KB), so reading stdout to end of file before touching stderr deadlocks
-    // when the helper fills stderr first: the helper blocks in write() while
-    // this thread blocks in read() on a stream that cannot reach end of file
-    // until the helper exits. A dedicated thread for stderr keeps both moving.
-    let stderrBox = DrainBox()
-    let stderrThread = Thread {
-      stderrBox.store(errPipe.fileHandleForReading.readDataToEndOfFile())
-    }
-    stderrThread.start()
-    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-    let errData = stderrBox.waitForData()
-    process.waitUntilExit()
-    return Result(
-      stdout: Output.decodeCapturedUTF8(outData),
-      stderr: Output.decodeCapturedUTF8(errData),
-      status: process.terminationStatus
-    )
-  }
-
-  /// Hands one drained pipe's bytes from its reader thread back to the caller.
-  /// A condition-signalled box rather than a bare variable, so the caller
-  /// blocks until the reader has genuinely finished instead of racing it.
-  private final class DrainBox: @unchecked Sendable {
-    private let condition = NSCondition()
-    private var data: Data?
-
-    func store(_ drained: Data) {
-      condition.lock()
-      data = drained
-      condition.signal()
-      condition.unlock()
-    }
-
-    func waitForData() -> Data {
-      condition.lock()
-      while data == nil {
-        condition.wait()
+      let output = Output.decodeCapturedUTF8(pipe.fileHandleForReading.readDataToEndOfFile())
+      process.waitUntilExit()
+      let result = MakeResult(output: output, status: process.terminationStatus)
+      if result.status != 0 {
+        Output.error("test: \(executable) exited \(result.status): \(output)")
       }
-      let drained = data ?? Data()
-      condition.unlock()
-      return drained
+      return result
     }
   }
 
-  /// Run `chflags` on `path` and return its exit status, or a non-zero stand-in when it
-  /// cannot start. Names its own working directory, because a child that inherits the
-  /// process one can land on a directory another suite is deleting.
-  static func chflagsStatus(_ flag: String, _ path: String) -> Int32 {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/chflags")
-    process.arguments = [flag, path]
-    process.currentDirectoryURL = URL(
-      fileURLWithPath: (path as NSString).deletingLastPathComponent)
-    do {
-      try process.run()
-    } catch {
-      Output.error("test: chflags \(flag) \(path) failed to start: \(error)")
-      return -1
-    }
-    process.waitUntilExit()
-    return process.terminationStatus
+  func resolve(_ extra: [String: String] = [:]) async throws -> MakeResult {
+    try await run("/bin/bash", [".make/" + Self.script], extra: extra)
+  }
+
+  func help(_ extra: [String: String] = [:]) async throws -> MakeResult {
+    try await run("/usr/bin/make", ["help"], extra: extra)
   }
 }

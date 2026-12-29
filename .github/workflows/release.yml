@@ -14,28 +14,7 @@ on:
         options:
           - stable
           - prerelease
-      candidate-tag:
-        description: Published pre-release tag to promote.
-        required: false
-        type: string
-      source-sha:
-        description: Emergency source commit SHA.
-        required: false
-        type: string
-      allow-source-sha:
-        description: Acknowledge emergency source SHA promotion.
-        required: true
-        default: false
-        type: boolean
-      candidate-asset-pattern:
-        description: Candidate release asset required for stable promotion.
-        required: false
-        default: swift-mk-engine_darwin_arm64.dmg
-        type: string
 
-# One concurrency group per ref. Every run this workflow now takes is a real
-# release, so none of them cancels an in-flight publish. The signed dry run moved
-# into CI's Verify job and is no longer triggered here.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -59,41 +38,27 @@ jobs:
     with:
       release-track: ${{ inputs.release-track }}
       release-on-merge: stable
-      candidate-tag: ${{ inputs.candidate-tag }}
-      source-sha: ${{ inputs.source-sha }}
-      allow-source-sha: ${{ inputs.allow-source-sha == true }}
-      # candidate-asset-pattern sets the asset a candidate pre-release must contain
-      # before manual stable promotion. Its default is now
-      # swift-mk-engine_darwin_arm64.dmg. Earlier releases, such as 26.10.10,
-      # contain only swift-mk_darwin_arm64.dmg. resolve.sh lists the candidate
-      # release assets and rejects candidates that do not contain a matching asset:
-      # "candidate-tag does not contain an asset matching <pattern>".
-      candidate-asset-pattern: ${{ inputs.candidate-asset-pattern }}
-      # notarize-pattern is "*.dmg". The notarize job notarizes and staples every
-      # matching dist file, including swift-mk-maint_darwin_arm64.dmg and
-      # swift-mk-engine_darwin_arm64.dmg. The unsigned source tarball does not
-      # match the pattern. A dmg supports a stapled notarization ticket, but a bare
-      # command-line binary does not.
+      brew-packages: xcodegen swiftlint osv-scanner
       notarize-pattern: "*.dmg"
-      # The identity and team come from repository variables so a certificate or
-      # team change is one settings edit, not a commit in every repository that
-      # calls this workflow. The two certificates keep separate variables because
-      # a release signs Developer ID while an unregistered CI runner signs Apple
-      # Distribution, and one shared slot for both was a defect once already.
       signing-identity-name: ${{ vars.APPLE_DEVELOPER_ID_IDENTITY }}
       apple-team-id: ${{ vars.APPLE_TEAM_ID }}
-      # smoke-asset sets the release asset that the post-publish job checks with
-      # swift-mk verify-release. smoke-binary sets the executable inside that dmg.
-      # swift-mk verify-release downloads the dmg, mounts it, checks the code
-      # signature, and runs the binary with the version argument. It fails the job
-      # if the binary does not run or does not print the release tag.
-      # The check uses swift-mk-maint_darwin_arm64.dmg because swift-mk-maint
-      # loads only operating system libraries. The swift-mk engine binary in
-      # swift-mk-engine_darwin_arm64.dmg loads libIndexStore.dylib through an
-      # rpath entry that records the build host's Xcode toolchain path.
-      # A post-publish runner with Xcode at a different path cannot launch
-      # the engine binary. The post-publish check does not use the engine dmg
-      # for that reason.
+      # The maintenance binary runs without the build host's Xcode installation.
       smoke-asset: swift-mk-maint_darwin_arm64.dmg
       smoke-binary: swift-mk-maint
     secrets: inherit
+
+  smoke-fetch:
+    needs: release
+    if: needs.release.outputs.release-track == 'stable'
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.source-sha }}
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Verify a fresh engine download
+        run: make smoke-fetch

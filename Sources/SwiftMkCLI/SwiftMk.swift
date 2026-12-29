@@ -10,7 +10,6 @@ import ArgumentParser
 import Foundation
 import SwiftMkCore
 import SwiftMkMaintCore
-import SwiftMkRenderCore
 
 // MARK: - SwiftMk
 
@@ -21,46 +20,28 @@ struct SwiftMk: ParsableCommand {
     abstract: "swift-makefile tooling: lint, baseline, gate, and notices.",
     version: ReleaseVersion.current,
     subcommands: [
+      MakeCommand.self, ProvisionBundleCommand.self, BuildInputsCommand.self,
+      ValidateMakeCommand.self, ScaffoldCommand.self,
       VersionCommand.self, VersionMetaCommand.self, UpdateCommand.self, VerifyReleaseCommand.self,
       LintCommand.self, LintTools.self, LintSwiftlint.self, LintFormat.self,
-      LintComplexity.self, LintDeadcode.self, LintFiles.self, LintDiff.self,
+      LintComplexity.self, LintTargets.self, LintDeadcode.self, LintFiles.self, LintDiff.self,
       QualityGuard.self,
-      LintSwiftlintScope.self, SwiftcheckExtra.self, SwiftcheckExtraBin.self,
+      LintSwiftlintScope.self, SwiftcheckExtra.self,
       Fmt.self, TestCommand.self, Audit.self, LogAudit.self,
-      BaselineCommand.self, NoticeCommand.self, Render.self, RenderBatch.self,
+      BaselineCommand.self, NoticeCommand.self,
       XcodeFileHeader.self, BuildCheck.self, BuildCommand.self, GateToken.self,
-      BuildFreshCommand.self,
-      SigningXcconfig.self, SigningPreflight.self, SigningIdentity.self, VerifySigning.self,
-      CodesignRun.self,
+      SigningXcconfig.self, RequiredSettingsCommand.self, SigningIdentity.self, VerifySigning.self,
+      SigningImportCommand.self, CodesignRun.self,
       ReleasePackageCommand.self,
       NotarizeCommand.self,
-      TraceCommand.self, ToolchainCommand.self, BuildToolingAuditCommand.self,
-      CacheCommand.self, CiChangedCommand.self, WaitForDownstackCommand.self,
+      ToolchainCommand.self, BuildToolingAuditCommand.self,
+      CacheCommand.self, CICommand.self, CiChangedCommand.self, WaitForDownstackCommand.self,
     ]
   )
 }
 
 private func gate(_ body: (PathContext) -> Bool) throws {
   if !body(PathContext.current()) { throw ExitCode(1) }
-}
-
-// MARK: - TraceCommand
-
-struct TraceCommand: ParsableCommand {
-  static let configuration = CommandConfiguration(
-    commandName: "trace",
-    subcommands: [TraceBegin.self]
-  )
-}
-
-// MARK: - TraceBegin
-
-struct TraceBegin: ParsableCommand {
-  static let configuration = CommandConfiguration(commandName: "begin")
-
-  func run() {
-    Logging.beginRun()
-  }
 }
 
 // MARK: - LintCommand
@@ -101,6 +82,14 @@ struct LintComplexity: ParsableCommand {
   static let configuration = CommandConfiguration(commandName: "lint-complexity")
 
   func run() throws { try gate(Lint.runComplexity) }
+}
+
+// MARK: - LintTargets
+
+struct LintTargets: ParsableCommand {
+  static let configuration = CommandConfiguration(commandName: "lint-targets")
+
+  func run() throws { try gate(TargetMembership.run) }
 }
 
 // MARK: - LintDeadcode
@@ -154,14 +143,6 @@ struct SwiftcheckExtra: ParsableCommand {
   static let configuration = CommandConfiguration(commandName: "swiftcheck-extra")
 
   func run() throws { try gate(Swiftcheck.runGate) }
-}
-
-// MARK: - SwiftcheckExtraBin
-
-struct SwiftcheckExtraBin: ParsableCommand {
-  static let configuration = CommandConfiguration(commandName: "swiftcheck-extra-bin")
-
-  func run() throws { if !Swiftcheck.resolveBin() { throw ExitCode(1) } }
 }
 
 // MARK: - Fmt
@@ -229,8 +210,7 @@ struct BuildCommand: ParsableCommand {
 
 // MARK: - GateToken
 
-/// Print the rotating daily token for BYPASS_LINT or BASELINE_TOKEN. Hidden: it
-/// carries the maintainer secret, so it is not advertised in help.
+/// Print the daily token for baseline updates.
 struct GateToken: ParsableCommand {
   static let configuration = CommandConfiguration(commandName: "gate-token", shouldDisplay: false)
 
@@ -263,20 +243,15 @@ struct SigningXcconfig: ParsableCommand {
   }
 }
 
-// MARK: - SigningPreflight
+// MARK: - RequiredSettingsCommand
 
-/// Fail early when a consumer declares that signing is required but no team can be
-/// resolved from the environment or the configured local xcconfig.
-struct SigningPreflight: ParsableCommand {
-  static let configuration = CommandConfiguration(
-    commandName: "signing-preflight",
-    abstract: "Verify that a required signing team is available."
-  )
+struct RequiredSettingsCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(commandName: "required-settings")
+
+  @Argument var command: String
 
   func run() throws {
-    if !SigningBuildConfig.checkSigningPreflight() {
-      throw ExitCode(1)
-    }
+    guard RequiredSettings.check(command: command) else { throw ExitCode(1) }
   }
 }
 
@@ -343,225 +318,21 @@ struct NoticeCommand: ParsableCommand {
   }
 }
 
-// MARK: - Render
-
-struct Render: ParsableCommand {
-  static let configuration = CommandConfiguration(commandName: "render")
-
-  @Argument var templatePath: String
-
-  struct Context: Decodable { let values: [String: String] }
-
-  func run() throws {
-    let inputData = FileHandle.standardInput.readDataToEndOfFile()
-    let context = try JSONDecoder().decode(Context.self, from: inputData)
-    let templateText = try String(contentsOfFile: templatePath, encoding: .utf8)
-    let rendered = try TemplateRenderer.render(
-      templateText: templateText, values: context.values)
-    FileHandle.standardOutput.write(Data(rendered.utf8))
-  }
-}
-
-// MARK: - RenderBatch
-
-struct RenderBatch: ParsableCommand {
-  static let configuration = CommandConfiguration(
-    commandName: "render-batch",
-    abstract:
-      "Render every *.template file under --templates-dir to --output-dir "
-      + "using environment variables for [[KEY]] substitutions."
-  )
-
-  @Option(name: .customLong("templates-dir"))
-  var templatesDir: String
-
-  @Option(name: .customLong("output-dir"))
-  var outputDir: String
-
-  @Option(
-    name: .customLong("env"),
-    parsing: .upToNextOption,
-    help: "Names of environment variables to expose as [[KEY]] substitutions."
-  )
-  var envKeys: [String] = []
-
-  func run() throws {
-    Output.info(
-      "render-batch: starting templates=\(templatesDir) output=\(outputDir)"
-    )
-    let fileManager = FileManager.default
-    let environment = ProcessInfo.processInfo.environment
-    var values: [String: String] = [:]
-    for key in envKeys {
-      values[key] = environment[key] ?? ""
-    }
-
-    let templatesURL = URL(fileURLWithPath: templatesDir, isDirectory: true)
-    var isDir: ObjCBool = false
-    guard
-      fileManager.fileExists(atPath: templatesURL.path, isDirectory: &isDir),
-      isDir.boolValue
-    else {
-      throw RenderBatchError.templatesDirMissing(templatesURL.path)
-    }
-
-    let outputURL = URL(fileURLWithPath: outputDir, isDirectory: true)
-    try fileManager.createDirectory(
-      at: outputURL, withIntermediateDirectories: true)
-
-    guard
-      let enumerator = fileManager.enumerator(
-        at: templatesURL,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      throw RenderBatchError.cannotEnumerate(templatesURL.path)
-    }
-
-    let templateSuffix = ".template"
-    var writtenCount = 0
-    var unchangedCount = 0
-    for case let templateURL as URL in enumerator {
-      let templateName = templateURL.lastPathComponent
-      guard templateName.hasSuffix(templateSuffix) else { continue }
-      let templateText = try String(contentsOf: templateURL, encoding: .utf8)
-      let rendered = try TemplateRenderer.render(
-        templateText: templateText, values: values)
-      let outputName = String(templateName.dropLast(templateSuffix.count))
-      let outputFileURL = outputURL.appendingPathComponent(outputName)
-      // Write only on change so a re-render of unchanged inputs leaves the file's
-      // mtime intact and does not force a downstream recompile.
-      if try Text.writeIfChanged(rendered, toFile: outputFileURL.path) {
-        writtenCount += 1
-      } else {
-        unchangedCount += 1
-      }
-    }
-
-    Output.info(
-      "render-batch: wrote \(writtenCount) file(s), \(unchangedCount) unchanged, to \(outputURL.path)"
-    )
-  }
-}
-
-// MARK: - RenderBatchError
-
-private enum RenderBatchError: Error, CustomStringConvertible {
-  case cannotEnumerate(String)
-  case templatesDirMissing(String)
-
-  var description: String {
-    switch self {
-    case .cannotEnumerate(let path):
-      return "cannot enumerate directory: \(path)"
-    case .templatesDirMissing(let path):
-      return "templates directory not found: \(path)"
-    }
-  }
-}
-
 // MARK: - XcodeFileHeader
 
 struct XcodeFileHeader: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "xcode-file-header",
-    abstract:
-      "Render Xcode file-header macros (IDETemplateMacros.plist) from the "
-      + "current git identity, rewriting outputs only when they change."
+    abstract: "Write Xcode file headers using the current Git identity."
   )
-
-  @Option(name: .customLong("templates-dir"))
-  var templatesDir: String
 
   @Option(name: .customLong("output-dir"))
   var outputDir: String?
 
   func run() throws {
-    let directory = FileManager.default.currentDirectoryPath
-    switch GitIdentity.load(directory: directory) {
-    case .failure:
-      Output.log(
-        "xcode-file-header: no git identity (user.name/user.email); skipping")
-      return
-    case .success(let identity):
-      let destination = outputDir ?? Self.defaultOutputDir()
-      let written = try Self.renderChangedTemplates(
-        templatesDir: templatesDir, outputDir: destination, values: identity.headerValues)
-      Output.info("xcode-file-header: \(written) file(s) updated in \(destination)")
-    }
-  }
-
-  private static func defaultOutputDir() -> String {
-    FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Library/Developer/Xcode/UserData").path
-  }
-
-  /// Render every `*.template` under `templatesDir`, writing each output only
-  /// when its content differs from what is already on disk. Returns the count
-  /// of files actually written.
-  private static func renderChangedTemplates(
-    templatesDir: String, outputDir: String, values: [String: String]
-  ) throws -> Int {
-    let fileManager = FileManager.default
-    let templatesURL = URL(fileURLWithPath: templatesDir, isDirectory: true)
-    var isDir: ObjCBool = false
-    guard
-      fileManager.fileExists(atPath: templatesURL.path, isDirectory: &isDir),
-      isDir.boolValue
-    else {
-      throw RenderBatchError.templatesDirMissing(templatesURL.path)
-    }
-    let outputURL = URL(fileURLWithPath: outputDir, isDirectory: true)
-    try fileManager.createDirectory(at: outputURL, withIntermediateDirectories: true)
-    guard
-      let enumerator = fileManager.enumerator(
-        at: templatesURL,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      throw RenderBatchError.cannotEnumerate(templatesURL.path)
-    }
-    let templateSuffix = ".template"
-    var written = 0
-    for case let templateURL as URL in enumerator {
-      let templateName = templateURL.lastPathComponent
-      guard templateName.hasSuffix(templateSuffix) else { continue }
-      let outputName = String(templateName.dropLast(templateSuffix.count))
-      let outputFileURL = outputURL.appendingPathComponent(outputName)
-      if try renderPlist(at: templateURL, to: outputFileURL, values: values) {
-        written += 1
-      }
-    }
-    return written
-  }
-
-  /// Decode the macros plist with Foundation's property-list reader, substitute
-  /// the identity tokens in the FILEHEADER value, and write a canonical XML
-  /// plist only when it changes. Returns whether the output was written.
-  private static func renderPlist(
-    at templateURL: URL, to outputFileURL: URL, values: [String: String]
-  ) throws -> Bool {
-    Output.debug(
-      "xcode-file-header: rendering plist template=\(templateURL.path) output=\(outputFileURL.path)"
-    )
-    let templateData = try Data(contentsOf: templateURL)
-    var macros = try PropertyListDecoder().decode(
-      TemplateMacros.self, from: templateData)
-    macros.fileHeader = try TemplateRenderer.render(
-      templateText: macros.fileHeader, values: values)
-    let encoder = PropertyListEncoder()
-    encoder.outputFormat = .xml
-    let rendered = try encoder.encode(macros)
-    return try Text.writeIfChanged(rendered, to: outputFileURL)
-  }
-
-  private struct TemplateMacros: Codable {
-    var fileHeader: String
-
-    enum CodingKeys: String, CodingKey {
-      case fileHeader = "FILEHEADER"
-    }
+    Output.debug("xcode-file-header: preparing Xcode file headers")
+    if let outputDir { setenv("XCODE_TEMPLATE_DIR", outputDir, 1) }
+    let status = try MakeTarget.run("xcode-file-header")
+    if status != 0 { throw ExitCode(status) }
   }
 }

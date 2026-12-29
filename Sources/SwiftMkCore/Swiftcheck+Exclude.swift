@@ -74,23 +74,6 @@ extension Swiftcheck {
       }
     }
 
-    func filterRenderedLines(_ lines: [String], context: PathContext) -> [String] {
-      let afterWhole = Text.filterExclude(lines, wholePathPattern)
-      guard !ruleExclusions.isEmpty else {
-        return afterWhole
-      }
-      let compiledRules = compiledRuleExclusions()
-      guard !compiledRules.isEmpty else {
-        return afterWhole
-      }
-      return afterWhole.filter { line in
-        guard let finding = Swiftcheck.parseFindingLine(line, context: context) else {
-          return true
-        }
-        return !Self.matchesRuleExclusion(finding: finding, compiledRules: compiledRules)
-      }
-    }
-
     private func compiledRuleExclusions() -> [(ruleId: String, regex: Regex<AnyRegexOutput>)] {
       ruleExclusions.compactMap { entry in
         Text.compile(entry.pattern).map { (entry.ruleId, $0) }

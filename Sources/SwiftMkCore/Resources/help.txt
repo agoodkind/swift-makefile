@@ -1,0 +1,28 @@
+Build and test
+  make build             Check settings, generate, lint, build and sign the product.
+  make build FORCE=1     Rebuild even when the inputs have not changed.
+  make generate          Generate the project and its sources.
+  make test              Run the project tests.
+  make verify            Run verify-build, verify-test and verify-quality.
+  make run               Build and run the project.
+  make deploy            Build and deploy the product.
+  make clean             Remove build outputs and run SWIFT_CLEAN_CMD.
+
+Source checks
+  make check             Run the lint checks.
+  make lint              Check source text and available build targets.
+  make lint-diff         Check staged Swift changes.
+  make lint-files        Check the Swift files in LINT_FILES.
+  make fmt               Format Swift sources and tests.
+  make analyze           Check unused code and run the project analyzer.
+  make audit             Check dependencies for known vulnerabilities.
+  make build-check       Run lint and audit dependencies.
+  make lint-deadcode     Build an index and check unused code.
+  make lint-targets      Compare source paths with target membership.
+  make swiftcheck-extra  Run the SwiftSyntax rules.
+
+Maintenance
+  make install-hooks     Install the staged lint check.
+  make update-swift-mk   Refresh the engine and shared settings.
+  make smoke-fetch       Check installation and bundle provisioning.
+  make baseline          Update baselines with BASELINE_CONFIRM and BASELINE_TOKEN.

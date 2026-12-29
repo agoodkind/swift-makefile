@@ -13,45 +13,16 @@ import Testing
 
 // MARK: - LintResourcesTests
 
-/// The bundled gate configs must match the repo's root config files byte for byte,
-/// so the engine-owned resources never drift from the source the maintainer edits,
-/// and `LintResources.ensure` writes the configs into a fresh checkout.
+/// The embedded gate configs must match the repo's root config files byte for byte,
+/// and `LintResources.ensure` writes them into a fresh checkout.
 enum LintResourcesTests {
-  /// A bundled resource paired with the repo-root file it must equal.
-  struct Pair {
-    let interpolatesGitIdentity: Bool
-    let resourceExtension: String
-    let resourceName: String
-    let rootFile: String
-  }
-
-  /// Each bundled resource and its source-of-truth root file.
-  static let pairs: [Pair] = [
-    Pair(
-      interpolatesGitIdentity: true,
-      resourceExtension: "yml",
-      resourceName: "swiftlint",
-      rootFile: ".swiftlint.yml"),
-    Pair(
-      interpolatesGitIdentity: false,
-      resourceExtension: "json",
-      resourceName: "swift-format",
-      rootFile: ".swift-format"),
-    Pair(
-      interpolatesGitIdentity: false,
-      resourceExtension: "yml",
-      resourceName: "periphery",
-      rootFile: ".periphery.yml"),
-    Pair(
-      interpolatesGitIdentity: false,
-      resourceExtension: "toml",
-      resourceName: "osv-scanner",
-      rootFile: "osv-scanner.toml"),
-    Pair(
-      interpolatesGitIdentity: false,
-      resourceExtension: "toml",
-      resourceName: "mise",
-      rootFile: "mise.toml"),
+  /// Each embedded file and the root file that a maintainer edits.
+  static let rootFiles = [
+    "swiftlint.yml": ".swiftlint.yml",
+    "swift-format.json": ".swift-format",
+    "periphery.yml": ".periphery.yml",
+    "osv-scanner.toml": "osv-scanner.toml",
+    "mise.toml": "mise.toml",
   ]
 
   /// The repo root, derived from this test file's path so it is independent of the
@@ -65,25 +36,13 @@ enum LintResourcesTests {
 }
 
 @Test
-func bundledConfigsMatchRootConfigsByteForByte() throws {
+func embeddedConfigsMatchRootConfigsByteForByte() throws {
   let root = LintResourcesTests.repoRoot()
-  for pair in LintResourcesTests.pairs {
-    let bundled = try #require(
-      LintResources.bundledData(
-        resourceName: pair.resourceName, resourceExtension: pair.resourceExtension),
-      "bundled \(pair.resourceName).\(pair.resourceExtension) is missing")
-    let rootData = try Data(contentsOf: root.appendingPathComponent(pair.rootFile))
-    #expect(bundled == rootData, "drift in \(pair.rootFile)")
+  for (name, rootFile) in LintResourcesTests.rootFiles {
+    let embedded = try #require(LintResources.embedded(name), "\(name) is not embedded")
+    let rootData = try Data(contentsOf: root.appendingPathComponent(rootFile))
+    #expect(embedded == rootData, "drift in \(rootFile)")
   }
-}
-
-@Test
-func missingBundleMessageGivesTheExpectedFolderAndTheKeyToDelete() {
-  let message = LintResources.missingBundleMessage(
-    executableURL: URL(fileURLWithPath: "/work/app/.make/swift-mk"))
-  #expect(message.contains("/work/app/.make/swift-makefile_SwiftMkCore.bundle"))
-  #expect(message.contains("Delete /work/app/.make/swift-mk.key"))
-  #expect(!message.contains("\n"))
 }
 
 @Test
@@ -109,18 +68,18 @@ func ensureWritesConfigsIntoAFreshCheckout() throws {
   #expect(manager.fileExists(atPath: checkout + "/.config/mise/conf.d/swift-mk.toml"))
 
   let identity = GitIdentity(name: "Test User", email: "test@example.com")
-  let bundledSwiftlint = try #require(
-    LintResources.bundledData(resourceName: "swiftlint", resourceExtension: "yml"))
+  let embeddedSwiftlint = try #require(
+    LintResources.embedded("swiftlint.yml"))
   let expected = try LintResources.interpolatedSwiftlintYAML(
-    template: bundledSwiftlint, identity: identity)
+    template: embeddedSwiftlint, identity: identity)
   let written = try Data(contentsOf: URL(fileURLWithPath: checkout + "/.make/swiftlint.yml"))
   #expect(written == expected)
 
-  let formatBundled = try #require(
-    LintResources.bundledData(resourceName: "swift-format", resourceExtension: "json"))
+  let embeddedFormat = try #require(
+    LintResources.embedded("swift-format.json"))
   let formatWritten = try Data(
     contentsOf: URL(fileURLWithPath: checkout + "/.make/swift-format.json"))
-  #expect(formatWritten == formatBundled)
+  #expect(formatWritten == embeddedFormat)
 }
 
 @Test
@@ -166,9 +125,9 @@ func ensureInGitHubActionsDisablesFileHeaderWithoutGitIdentity() throws {
 
 @Test
 func swiftlintYAMLDisablingFileHeaderRemovesPatternAndDisablesRule() throws {
-  let bundled = try #require(
-    LintResources.bundledData(resourceName: "swiftlint", resourceExtension: "yml"))
-  let yamlData = try LintResources.swiftlintYAMLDisablingFileHeader(bundled)
+  let embedded = try #require(
+    LintResources.embedded("swiftlint.yml"))
+  let yamlData = try LintResources.swiftlintYAMLDisablingFileHeader(embedded)
   let yaml = try #require(String(bytes: yamlData, encoding: .utf8))
   #expect(yaml.contains("disabled_rules:\n  - file_header\n"))
   #expect(!yaml.contains("file_header:\n"))
@@ -180,10 +139,10 @@ func swiftlintYAMLDisablingFileHeaderRemovesPatternAndDisablesRule() throws {
 @Test
 func interpolatedFileHeaderMatchesGitIdentityAndRejectsAgents() throws {
   let identity = GitIdentity(name: "Test User", email: "test@example.com")
-  let bundled = try #require(
-    LintResources.bundledData(resourceName: "swiftlint", resourceExtension: "yml"))
+  let embedded = try #require(
+    LintResources.embedded("swiftlint.yml"))
   let yamlData = try LintResources.interpolatedSwiftlintYAML(
-    template: bundled, identity: identity)
+    template: embedded, identity: identity)
   let yaml = try #require(String(bytes: yamlData, encoding: .utf8))
   #expect(!yaml.contains("[^<\\n]+"))
   #expect(!yaml.contains("[[GIT_USER_NAME]]"))

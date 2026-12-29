@@ -217,7 +217,6 @@ public enum CacheService {
       "\(cwd)/.build",
       "\(cwd)/.make",
       "\(cwd)/Tools/.build",
-      "\(cwd)/swiftcheck/.build",
       "\(cwd)/Tuist/.build",
     ]
     // The DerivedData path is consumer-configurable (SWIFT_MK_DERIVED_DATA), so add it

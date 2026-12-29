@@ -15,6 +15,8 @@ struct CompileReport: Sendable {
   private(set) var hits = 0
   private(set) var misses = 0
   private(set) var keys: [String] = []
+  private var xcodeKey: String?
+  private(set) var metrics: (hits: Int, misses: Int)?
   private var seen: Set<String> = []
   private var pending = Data()
   private static let maxPending = 65_536
@@ -45,7 +47,43 @@ struct CompileReport: Sendable {
     return pending
   }
 
+  // A local lookup can miss before the remote lookup succeeds. Only replay decides the job.
+  private mutating func observeXcode(_ line: String) -> Bool {
+    let note = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    if note == "Cache hit" || note == "Cache miss" { return true }
+    guard note.hasPrefix("note: ") else { return false }
+    if let match = note.firstMatch(of: /^note: (\d+) hits? \/ (\d+) cacheable tasks?\b/),
+      let reused = Int(match.1), let total = Int(match.2), total >= reused
+    {
+      metrics = (reused, total - reused)
+      return false
+    }
+    let text = note.dropFirst("note: ".count).lowercased()
+    if text.hasPrefix("replay cache hit") || text.hasPrefix("replay cache miss") {
+      defer { xcodeKey = nil }
+      if text.hasPrefix("replay cache hit") {
+        hits += 1
+        if let xcodeKey, keys.count < Self.maxPending { keys.append(xcodeKey) }
+      } else {
+        misses += 1
+      }
+      return true
+    }
+    if text.hasPrefix("local cache ") || text.hasPrefix("remote cache "),
+      let start = note.range(of: "key: ")
+    {
+      let key = note[start.upperBound...].prefix { !$0.isWhitespace }
+      xcodeKey = key.hasPrefix("0~") && key.utf8.count == Self.encodedLength ? String(key) : nil
+      return true
+    }
+    return text.hasPrefix("using cas output ") || text.hasPrefix("uploaded cas output ")
+      || text == "cache key query miss" || text == "cache key query hit"
+  }
+
   private mutating func observe(_ line: String) -> Bool {
+    if line.hasPrefix("note: ") || line.hasPrefix("Cache ") {
+      return observeXcode(line)
+    }
     guard line.contains("llvmcas://") || line.contains("'0~") else { return false }
     let hit =
       line.contains("remark: cache hit for input file ")
@@ -73,11 +111,39 @@ struct CompileReport: Sendable {
 final class CompilerActivity: Sendable {
   private let outputCounts = Mutex(CompileReport())
   private let errorCounts = Mutex(CompileReport())
+  private let compiler: String
   private let socket: String?
   private let verbose: Bool
   private let session: String
 
   init?(executable: String, arguments: [String], environment: [String: String]) {
+    let xcode = executable == "xcodebuild" || (executable == "tuist" && arguments.first == "test")
+    let words: [String]
+    let prefix: String
+    if xcode {
+      guard arguments.contains("COMPILATION_CACHE_ENABLE_CACHING=YES") else { return nil }
+      compiler = "Xcode"
+      prefix = "COMPILATION_CACHE_REMOTE_SERVICE_PATH="
+      words = arguments
+    } else {
+      guard let flags = Self.swiftFlags(executable, arguments) else { return nil }
+      compiler = "SwiftPM"
+      prefix = "remote-service-path="
+      words = flags
+    }
+    socket = words.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    if let socket {
+      let response = Self.post(socket, path: "/cas/observe", options: [])
+      session = response.status == 0 ? response.stdout : ""
+    } else {
+      session = ""
+    }
+    let key = xcode ? "SWIFT_MK_XCODE_CACHE_DIAGNOSTICS" : "SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS"
+    let diagnostics = Env.get(key, in: environment)
+    verbose = ["1", "true", "on", "yes"].contains(diagnostics?.lowercased() ?? "")
+  }
+
+  private static func swiftFlags(_ executable: String, _ arguments: [String]) -> [String]? {
     let words: [String]
     if executable == "/bin/sh", arguments.first == "-c", let command = arguments.last,
       Build.isBareSwiftCompile(command)
@@ -88,17 +154,7 @@ final class CompilerActivity: Sendable {
     } else {
       return nil
     }
-    guard words.contains("-Rcache-compile-job") else { return nil }
-    let prefix = "remote-service-path="
-    socket = words.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
-    if let socket {
-      let response = Self.post(socket, path: "/cas/observe", options: [])
-      session = response.status == 0 ? response.stdout : ""
-    } else {
-      session = ""
-    }
-    let diagnostics = Env.get("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", in: environment)
-    verbose = ["1", "true", "on", "yes"].contains(diagnostics?.lowercased() ?? "")
+    return words.contains("-Rcache-compile-job") ? words : nil
   }
 
   func output(_ chunk: Data) -> Data {
@@ -112,17 +168,24 @@ final class CompilerActivity: Sendable {
   func finish() {
     Output.forwardStandardOutput(outputCounts.withLock { $0.finish() })
     Output.forwardStandardError(errorCounts.withLock { $0.finish() })
-    let hits = outputCounts.withLock { $0.hits } + errorCounts.withLock { $0.hits }
-    let misses = outputCounts.withLock { $0.misses } + errorCounts.withLock { $0.misses }
-    if hits + misses > 0 {
-      let rate = Double(hits) / Double(hits + misses)
-      Output.logError(
-        "Compiler cache reused \(hits) of \(hits + misses) jobs (\(rate.formatted(.percent.precision(.fractionLength(1)))))."
-      )
-    }
+    let output = outputCounts.withLock { $0 }
+    let errors = errorCounts.withLock { $0 }
+    let metrics = output.metrics ?? errors.metrics
+    let hits = metrics?.hits ?? (output.hits + errors.hits)
+    let misses = metrics?.misses ?? (output.misses + errors.misses)
+    let total = hits + misses
+    let rate =
+      total == 0
+      ? ""
+      : " (\((Double(hits) / Double(total)).formatted(.percent.precision(.fractionLength(1)))))"
+    Output.logError("\(compiler) CAS compiler cache: \(hits) hits, \(misses) misses\(rate).")
     guard let socket, !session.isEmpty else { return }
-    let keys = outputCounts.withLock { $0.keys } + errorCounts.withLock { $0.keys }
-    let payload = Summary(compilerHits: hits, compilerMisses: misses, session: session, keys: keys)
+    let keys = output.keys + errors.keys
+    let payload = Summary(
+      compilerHits: hits,
+      compilerMisses: misses,
+      session: session,
+      keys: keys.count <= hits ? keys : [])
     submit(payload, to: socket)
   }
 
@@ -153,9 +216,7 @@ final class CompilerActivity: Sendable {
       try encoder.encode(payload).write(to: file)
       let request = Self.post(
         socket, path: "/cas/reports/", options: ["--data-binary", "@\(file.path)"])
-      if request.status != 0 {
-        Output.warning("Compiler cache report failed with status \(request.status).")
-      }
+      if request.status == 0 { Output.debug("Submitted the compiler cache report.") }
     } catch {
       Output.warning("Cannot write compiler cache report: \(error)")
     }
@@ -200,11 +261,16 @@ final class CompilerActivity: Sendable {
 
   private static func post(_ socket: String, path: String, options: [String]) -> Shell.Result {
     Output.debug("Sending a local cache proxy request to \(path)")
-    return Shell.run(
+    let result = Shell.run(
       "curl",
       [
-        "--disable", "--silent", "--fail", "--max-time", "3", "--noproxy", "*",
+        "--disable", "--silent", "--show-error", "--fail-with-body", "--max-time", "3", "--noproxy",
+        "*",
         "--unix-socket", socket, "--request", "POST", "http://localhost\(path)",
       ] + options)
+    if result.status != 0 {
+      Output.warning("Cache proxy \(path) exited \(result.status): \(result.combined)")
+    }
+    return result
   }
 }

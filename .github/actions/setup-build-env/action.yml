@@ -72,33 +72,32 @@ runs:
       run: |
         set -euo pipefail
 
-        if [ -n "${TOKEN}" ]; then
-            echo "::add-mask::${TOKEN}"
-            authorization="$(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
-            echo "::add-mask::${authorization}"
-            git_config_index=$(( 10#${GIT_CONFIG_COUNT:-0} ))
-            {
-                # An empty HTTP header clears earlier GitHub headers. The next
-                # entry authenticates clones without changing any config file.
-                printf 'GIT_CONFIG_KEY_%s=http.https://github.com/.extraheader\n' \
-                    "${git_config_index}"
-                printf 'GIT_CONFIG_VALUE_%s=\n' "${git_config_index}"
-                git_config_index=$(( git_config_index + 1 ))
-                printf 'GIT_CONFIG_KEY_%s=http.https://github.com/.extraheader\n' \
-                    "${git_config_index}"
-                printf 'GIT_CONFIG_VALUE_%s=AUTHORIZATION: basic %s\n' \
-                    "${git_config_index}" "${authorization}"
-                git_config_index=$(( git_config_index + 1 ))
+        append_git_setting() {
+            local key="$1" value="$2"
+            printf 'GIT_CONFIG_KEY_%s=%s\n' "$GIT_INDEX" "$key"
+            printf 'GIT_CONFIG_VALUE_%s=%s\n' "$GIT_INDEX" "$value"
+            GIT_INDEX=$((GIT_INDEX + 1))
+        }
 
-                # SwiftPM cannot block on the macOS keychain when Git has no
-                # credential helper for GitHub.
-                printf 'GIT_CONFIG_KEY_%s=credential.https://github.com.helper\n' \
-                    "${git_config_index}"
-                printf 'GIT_CONFIG_VALUE_%s=\n' "${git_config_index}"
-                printf 'GIT_CONFIG_COUNT=%s\n' "$(( git_config_index + 1 ))"
-            } >> "${GITHUB_ENV}"
-
+        if [[ -z "$TOKEN" ]]; then
+            exit 0
         fi
+        echo "::add-mask::$TOKEN"
+        if authorization=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n'); then
+            echo "::add-mask::$authorization"
+        else
+            status=$?
+            printf 'Git authorization encoding exited %d.\n' "$status" >&2
+            exit "$status"
+        fi
+        GIT_INDEX=$((10#${GIT_CONFIG_COUNT:-0}))
+        {
+            # Clear inherited headers before setting the job credential.
+            append_git_setting http.https://github.com/.extraheader ""
+            append_git_setting http.https://github.com/.extraheader "AUTHORIZATION: basic $authorization"
+            append_git_setting credential.https://github.com.helper ""
+            printf 'GIT_CONFIG_COUNT=%s\n' "$GIT_INDEX"
+        } >> "$GITHUB_ENV"
 
     # Reading attributes never decrypts an item, so this cannot block the way
     # SwiftPM's own lookup does.
@@ -121,13 +120,14 @@ runs:
                 exit "${helper_status}"
             fi
         fi
-        if security find-internet-password \
-            -a x-access-token -s github.com >/dev/null; then
+        lookup=(security find-internet-password -a x-access-token -s github.com)
+        if "${lookup[@]}" >/dev/null; then
             printf 'credential-state: stale x-access-token keychain item found\n' >&2
             exit 1
         else
             keychain_status=$?
             if [[ "${keychain_status}" -ne 44 ]]; then
+                printf 'Keychain lookup exited %d.\n' "$keychain_status" >&2
                 exit "${keychain_status}"
             fi
         fi
@@ -146,7 +146,7 @@ runs:
             if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
                 while IFS= read -r -d '' path; do
                     case "${path}" in
-                        Package.swift|*/Package.swift|Package.resolved|*/Package.resolved|Project.swift|*/Project.swift|Workspace.swift|*/Workspace.swift|Tuist.swift|*/Tuist.swift|project.yml|*/project.yml|*.xcodeproj/project.pbxproj|*.xcworkspace/contents.xcworkspacedata|*.xcworkspace/xcshareddata/swiftpm/Package.resolved|*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)
+                        Package.swift|*/Package.swift|Package.resolved|*/Package.resolved|Project.swift|*/Project.swift|Workspace.swift|*/Workspace.swift|Tuist.swift|*/Tuist.swift|project.yml|*/project.yml|*.xcodeproj/project.pbxproj|*.xcworkspace/contents.xcworkspacedata)
                             printf '%s\0' "${path}" >> "${dependency_hash_files}"
                             ;;
                     esac
@@ -198,84 +198,9 @@ runs:
             printf 'SWIFT_MK_TUIST_SPM_CACHE=%s\n' "${tuist_spm_cache}"
         } >> "${GITHUB_ENV}"
 
-    # The cache plan (keys plus the cacheable path list) lives in the swift-mk
-    # engine (`swift-mk cache plan`), so CI and local share one cache model. The
-    # engine must be built before it can emit the plan that warms the build, so a
-    # dedicated swift-mk toolchain cache, keyed on the engine source, is restored
-    # first; it never depends on the consumer's caches, so there is no cycle.
-    - name: Resolve swift-mk source
-      id: swift-mk-src
+    - name: Install swift-mk
       shell: bash
-      run: |
-        set -euo pipefail
-        # Build swift-mk from the action's own checkout, so the action YAML and the
-        # engine binary it builds always come from the same commit, and a consumer
-        # needs no separate helper checkout for the toolchain build. GITHUB_ACTION_PATH
-        # is the action directory; three levels up is the swift-makefile repo root,
-        # for both the local `./.github/...` use and a pinned `@ref` consumer use.
-        src=$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)
-        echo "dir=${src}" >> "${GITHUB_OUTPUT}"
-        # Key the toolchain cache on the engine source content, so it invalidates on
-        # an engine change and hits otherwise. Build the file list defensively:
-        # Sources always exists, but Package.resolved is gitignored in swift-makefile's
-        # own repo, so listing missing paths via find under pipefail must not abort the
-        # step. Null-delimit the list so a path containing whitespace cannot corrupt the
-        # hash, and sort the per-file hashes (not the filenames) so the key is order- and
-        # whitespace-stable.
-        file_list=$(mktemp)
-        find "${src}/Sources" -type f -print0 >> "${file_list}" 2>/dev/null || true
-        for manifest in Package.swift Package.resolved scripts/swift-mk-build.sh; do
-            if [ -f "${src}/${manifest}" ]; then
-                printf '%s\0' "${src}/${manifest}" >> "${file_list}"
-            fi
-        done
-        source_hash=$(xargs -0 shasum < "${file_list}" | awk '{ print $1 }' | LC_ALL=C sort | shasum | awk '{ print $1 }')
-        rm -f "${file_list}"
-        # Fold the ACTIVE toolchain into the key. The cached binary links
-        # libIndexStore by @rpath into the exact Xcode bundle it was built against, so
-        # reusing it under a different bundle fails to load that dylib and aborts on
-        # launch. The version strings alone are not enough: a release candidate and the
-        # final of the same version report the same `xcodebuild -version` and
-        # `swift --version`, yet live in different .app bundles, so a binary built
-        # against the RC bundle links a path that does not exist under the final bundle.
-        # Fold in the resolved developer dir (`xcode-select -p`), the .app bundle path
-        # the @rpath binds against, so a cache hit guarantees the same bundle.
-        toolchain_id=$(
-            {
-                xcodebuild -version 2>/dev/null || true
-                swift --version 2>/dev/null || true
-                xcode-select -p 2>/dev/null || true
-            } | shasum | awk '{ print $1 }'
-        )
-        echo "hash=${source_hash}-${toolchain_id}" >> "${GITHUB_OUTPUT}"
-
-    - name: Restore swift-mk toolchain
-      id: swift-mk-toolchain
-      if: env.SWIFT_MK_POOL != '1'
-      uses: actions/cache@v5
-      with:
-        path: ~/.swift-mk-ci-toolchain
-        # The key includes the engine source hash and the active toolchain id, so a
-        # cached binary is only ever reused under the identical Xcode/Swift it was
-        # built against.
-        key: swift-mk-ci-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-mk-src.outputs.hash }}
-
-    - name: Start remote CAS proxy before the swift-mk build
-      shell: bash
-      env:
-        CACHE_PROFILE: ${{ inputs.cache-profile }}
-        LOCAL_POOL_CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
-        CAPACITY_TOKEN: ${{ inputs.capacity-token }}
-        IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
-      run: bash "${GITHUB_ACTION_PATH}/start-cas-proxy.sh"
-
-    - name: Build swift-mk
-      shell: bash
-      env:
-        SWIFT_MK_SRC: ${{ steps.swift-mk-src.outputs.dir }}
-        SWIFT_MK_SRC_HASH: ${{ steps.swift-mk-src.outputs.hash }}
-        TOOLCHAIN_CACHE_HIT: ${{ steps.swift-mk-toolchain.outputs.cache-hit }}
-      run: bash "${GITHUB_ACTION_PATH}/resolve-swift-mk.sh"
+      run: bash "${GITHUB_ACTION_PATH}/install-swift-mk.sh"
 
     - name: Start remote CAS proxy
       if: env.SWIFT_MK_CAS_REMOTE_SERVICE_PATH == ''
@@ -287,7 +212,7 @@ runs:
         IS_FORK_PR: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.head.repo.full_name != github.repository }}
       run: '"${SWIFT_MK_BIN}" cache start-cas-proxy'
 
-    # Run after both proxy steps. The plan reads the CAS socket path they export.
+    # The cache plan reads the socket path from the remote proxy.
     - name: Compute cache plan
       id: cache-plan
       shell: bash
@@ -296,7 +221,7 @@ runs:
         CACHE_VERSION: ${{ inputs.cache-version }}
         SWIFT_MK_CI_GATE: ${{ inputs.gate }}
         DEPENDENCY_HASH: ${{ steps.dependency-hash.outputs.value }}
-        BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'swiftcheck/Package.swift', 'swiftcheck/Package.resolved', 'project.yml', 'Makefile') }}
+        BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'project.yml', 'Makefile') }}
         EXTRA_CACHE_PATHS: ${{ inputs.extra-cache-paths }}
       run: '"${SWIFT_MK_BIN}" cache plan'
 
@@ -337,15 +262,18 @@ runs:
         key: ${{ env.SWIFT_MK_CACHE_COMPILE_KEY }}
         restore-keys: ${{ env.SWIFT_MK_CACHE_COMPILE_RESTORE_KEYS }}
 
-    # Tuist arrives through mise, so it only applies to repos that declare a
-    # toolchain; an xcodegen-only consumer has no .tool-versions and must not
-    # fail on a tuist check.
-    # The shared tool pins live in swift-makefile's mise.toml and are fetched
-    # into .config/mise/conf.d/ (gitignored), so the gate keys on the tuist
-    # manifests and any local mise config rather than a root pin file, and the
-    # shared config is materialized here before `mise install` runs.
+    # The installer writes the engine's Tuist pin before mise reads its configuration.
     - name: Install mise and Tuist
-      if: ${{ env.SWIFT_MK_POOL != '1' && (inputs.install-tuist == 'true' || (inputs.install-tuist == 'auto' && hashFiles('.tool-versions', 'mise.toml', 'Project.swift', 'Workspace.swift', 'Tuist.swift') != '')) }}
+      if: >-
+        ${{ env.SWIFT_MK_POOL != '1' && (inputs.install-tuist == 'true' ||
+            (inputs.install-tuist == 'auto' && hashFiles(
+              format('{0}/.tool-versions', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/mise.toml', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/Project.swift', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/Workspace.swift', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/Tuist.swift', env.SWIFT_MK_CI_PROJECT || '.')
+            ) != '')) }}
+      working-directory: ${{ env.SWIFT_MK_CI_PROJECT || '.' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -360,70 +288,27 @@ runs:
 
         export PATH="$HOME/.local/share/mise/bin:$HOME/.local/share/mise/shims:$PATH"
 
-        if [ ! -f .config/mise/conf.d/swift-mk.toml ]; then
-            mkdir -p .config/mise/conf.d
-            if [ "${GITHUB_REPOSITORY##*/}" = "swift-makefile" ] && [ -f mise.toml ]; then
-                cp mise.toml .config/mise/conf.d/swift-mk.toml
-            else
-                curl -fsSL https://raw.githubusercontent.com/agoodkind/swift-makefile/main/mise.toml \
-                    -o .config/mise/conf.d/swift-mk.toml
-            fi
-        fi
         mise trust .config/mise/conf.d/swift-mk.toml
 
         mise install
         tuist version
 
     - name: Install XcodeGen
-      # Runs on the pool too, for the same reason the lint tools below do: the
-      # golden image ships Xcode but not XcodeGen. Skipping it there failed
-      # every self-hosted run of an xcodegen consumer with
-      # `env: xcodegen: No such file or directory` at the generate step, and
-      # the job only passed on the github-hosted retry. The command -v check
-      # makes this a fast skip once an image preinstalls it.
-      if: ${{ inputs.install-xcodegen == 'true' || (inputs.install-xcodegen == 'auto' && hashFiles('project.yml') != '') }}
+      if: >-
+        ${{ inputs.install-xcodegen == 'true' || (inputs.install-xcodegen == 'auto' &&
+            hashFiles(format('{0}/project.yml', env.SWIFT_MK_CI_PROJECT || '.')) != '') }}
       shell: bash
       run: |
-        set -euo pipefail
-
-        # shellcheck source=.github/actions/brew-lock/brew-lock.sh
-        source "${GITHUB_ACTION_PATH}/../brew-lock/brew-lock.sh"
-
-        if ! command -v xcodegen >/dev/null 2>&1; then
-            brew_locked install xcodegen
+        if ! command -v xcodegen; then
+            "${SWIFT_MK_BIN}" ci brew-install xcodegen
         fi
-
         xcodegen --version
 
     - name: Install Swift lint and analysis tools
-      # Runs on the pool too: the golden image ships Xcode but not the lint and
-      # analysis tools. The command -v check makes this a fast skip when a
-      # future image preinstalls them.
       if: ${{ inputs.install-lint-tools == 'true' }}
       shell: bash
       run: |
-        set -euo pipefail
-
-        # The runner image's brew index is stale, so without an update the
-        # bottles lag the current formulae and CI lints with a different tool
-        # version than the fleet's local machines (a one-patch SwiftLint skew
-        # produced 153 phantom findings). Update once, then upgrade or install.
-        # On the pool the VM boot already refreshed the index once, so
-        # brew_locked_update skips the refresh there (marker) and co-tenant slots
-        # never run a contending `brew update`; hosted runners still refresh.
-        # shellcheck source=.github/actions/brew-lock/brew-lock.sh
-        source "${GITHUB_ACTION_PATH}/../brew-lock/brew-lock.sh"
-
-        brew_locked_update
-
-        for tool in swift-format swiftlint osv-scanner; do
-            if command -v "$tool" >/dev/null 2>&1; then
-                brew_locked upgrade "$tool" 2>/dev/null || true
-            else
-                brew_locked install "$tool"
-            fi
-        done
-
+        "${SWIFT_MK_BIN}" ci brew-install --update swift-format swiftlint osv-scanner
         swift-format --version
         swiftlint version
         osv-scanner --version

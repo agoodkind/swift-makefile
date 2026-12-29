@@ -17,20 +17,11 @@ let package = Package(
     .macOS(.v15)
   ],
   products: [
-    .executable(name: "swift-mk-render", targets: ["SwiftMkRenderCLI"]),
     .executable(name: "swift-mk", targets: ["SwiftMkCLI"]),
     .executable(name: "swift-mk-maint", targets: ["SwiftMkMaint"]),
-    .library(name: "SwiftMkCore", targets: ["SwiftMkCore"]),
-    .library(name: "SwiftMkPipe", targets: ["SwiftMkPipe"]),
-    .library(name: "SwiftMkRenderCore", targets: ["SwiftMkRenderCore"]),
-    .library(name: "SwiftMkUpdate", targets: ["SwiftMkUpdate"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
-    .package(
-      url: "https://github.com/open-telemetry/opentelemetry-swift-core.git", from: "2.4.1"),
-    .package(url: "https://github.com/open-telemetry/opentelemetry-swift.git", from: "2.4.1"),
-    .package(url: "https://github.com/grpc/grpc-swift.git", exact: "1.27.5"),
     // swift-index-store and XcodeProj are the libraries periphery uses. The
     // dead-code gate reuses them to verify the index covers every target
     // source before scanning. swift-index-store uses unsafeFlags to link
@@ -41,25 +32,13 @@ let package = Package(
       revision: "ed1f232d33b8e03956af0f4206fbd30171a43138"),
     .package(url: "https://github.com/tuist/XcodeProj.git", "9.13.0"..<"10.0.0"),
     .package(url: "https://github.com/kylef/PathKit.git", from: "1.0.0"),
-    // Already in the graph through grpc-swift and pinned in Package.resolved.
-    // Declared here so the test target can run a local HTTP server, which is
-    // what makes the fetch tests exercise real conditional requests.
+    .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "603.0.2"),
+    // The fetch tests use SwiftNIO to run a local HTTP server.
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
   ],
   targets: [
     .target(
-      name: "SwiftMkRenderCore"
-    ),
-    .target(
       name: "SwiftMkPipe"
-    ),
-    .executableTarget(
-      name: "SwiftMkRenderCLI",
-      dependencies: ["SwiftMkRenderCore"]
-    ),
-    .testTarget(
-      name: "SwiftMkRenderCoreTests",
-      dependencies: ["SwiftMkRenderCore"]
     ),
     .target(
       name: "SwiftMkUpdate",
@@ -73,27 +52,45 @@ let package = Package(
       ]
     ),
     .target(
+      name: "SwiftCheckCore",
+      dependencies: [
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+      ]
+    ),
+    .testTarget(
+      name: "SwiftCheckCoreTests",
+      dependencies: ["SwiftCheckCore"]
+    ),
+    .target(
       name: "SwiftMkCore",
       dependencies: [
-        "SwiftMkRenderCore",
+        "SwiftCheckCore",
         "SwiftMkPipe",
-        .product(name: "OpenTelemetryApi", package: "opentelemetry-swift-core"),
-        .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift-core"),
-        .product(name: "OpenTelemetryProtocolExporter", package: "opentelemetry-swift"),
-        .product(name: "GRPC", package: "grpc-swift"),
-        .product(name: "IndexStore", package: "swift-index-store"),
+        .product(
+          name: "IndexStore", package: "swift-index-store", condition: .when(platforms: [.macOS])),
         .product(name: "XcodeProj", package: "XcodeProj"),
         .product(name: "PathKit", package: "PathKit"),
       ],
-      // The gate configs ship as engine-owned resources so CI, make, and the
-      // in-process API all materialize byte-identical configs into `.make/`,
-      // and the no-make path works on a fresh checkout that has never fetched.
+      // The compiler embeds the lint settings in the binary. swift-mk writes them
+      // into `.make/` without reading a resource folder.
       resources: [
-        .copy("Resources/swiftlint.yml"),
-        .copy("Resources/swift-format.json"),
-        .copy("Resources/periphery.yml"),
-        .copy("Resources/osv-scanner.toml"),
-        .copy("Resources/mise.toml"),
+        .embedInCode("Resources/swiftlint.yml"),
+        .embedInCode("Resources/swift-format.json"),
+        .embedInCode("Resources/periphery.yml"),
+        .embedInCode("Resources/osv-scanner.toml"),
+        .embedInCode("Resources/mise.toml"),
+        .embedInCode("Resources/pre-commit.sh"),
+        .embedInCode("Resources/help.txt"),
+        .embedInCode("Resources/swift.mk"),
+        .embedInCode("../../bootstrap.mk"),
+        .embedInCode("Resources/scaffold/Makefile.tmpl"),
+        .embedInCode("Resources/scaffold/agents.md"),
+        .embedInCode("Resources/scaffold/gitignore.tmpl"),
+        .embedInCode("Resources/scaffold/local.xcconfig.example"),
+        .embedInCode("Resources/scaffold/ci.yml"),
+        .embedInCode("Resources/scaffold/release.yml"),
+        .embedInCode("Resources/makecontract-stop.mk"),
       ]
     ),
     .executableTarget(

@@ -126,6 +126,8 @@ extension Toolchain {
     Output.debug("toolchain: probing tuist version")
     let result = Shell.run("tuist", ["version"])
     guard result.status == 0 else {
+      Output.warning(
+        "toolchain: tuist version exited with status \(result.status): \(result.combined)")
       return ""
     }
     return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,27 +135,48 @@ extension Toolchain {
 
   private static let cacheSettingKey = "COMPILATION_CACHE_ENABLE_CACHING"
 
-  /// Inject `SWIFT_MK_XCODEBUILD_ARGS` unless the request already configures
-  /// `COMPILATION_CACHE_ENABLE_CACHING`, and append remote CAS plugin settings
-  /// when `SWIFT_MK_CAS_REMOTE_SERVICE_PATH` points to an existing path and
-  /// caching is not explicitly disabled on the request.
-  static func xcodeCompilationCacheArguments(for request: Request) -> [String] {
-    let existingCacheValue = settingValue(forKey: cacheSettingKey, in: request)
-    if let existingCacheValue, isDisabledSettingValue(existingCacheValue) {
-      return []
-    }
+  /// Xcode and Tuist use the same caches. Explicit settings override individual defaults.
+  static func xcodeCacheArguments(for request: Request) -> [String] {
     var args: [String] = []
-    if existingCacheValue == nil {
-      args.append(contentsOf: Env.words(Env.get("SWIFT_MK_XCODEBUILD_ARGS")))
+    for argument in sharedCacheArguments(excluding: request.extraArguments) {
+      appendSetting(argument, to: &args, for: request)
+    }
+    if let launcher = BuildCache.resolve() {
+      appendSetting("C_COMPILER_LAUNCHER=\(launcher.path)", to: &args, for: request)
+    }
+    if let value = settingValue(forKey: cacheSettingKey, in: request),
+      isDisabledSettingValue(value)
+    {
+      return args
+    }
+    let defaults = request.cacheArguments ?? Env.words(Env.get("SWIFT_MK_XCODEBUILD_ARGS"))
+    for setting in defaults {
+      appendSetting(setting, to: &args, for: request)
     }
     args.append(contentsOf: remoteCompilationCacheArguments(for: request, existingArguments: args))
+    if settingValue(forKey: cacheSettingKey, in: request, extraTokens: args) == "YES" {
+      appendSetting("COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES", to: &args, for: request)
+    }
     return args
+  }
+
+  private static func appendSetting(
+    _ setting: String, to args: inout [String], for request: Request
+  ) {
+    let key = String(setting.prefix { $0 != "=" })
+    if settingValue(forKey: key, in: request, extraTokens: args) == nil {
+      args.append(setting)
+    }
   }
 
   private static func remoteCompilationCacheArguments(
     for request: Request,
     existingArguments: [String]
   ) -> [String] {
+    let cache = settingValue(forKey: cacheSettingKey, in: request, extraTokens: existingArguments)
+    if let cache, isDisabledSettingValue(cache) {
+      return []
+    }
     guard let servicePath = resolvedRemoteCASServicePath() else {
       return []
     }

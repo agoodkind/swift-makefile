@@ -306,8 +306,7 @@ public final class Updater {
     UpdateDiagnostics.debug("update command \(candidatePath)")
     let validation = options.commandRunner.run(candidatePath, options.config.validateArgs)
     guard validation.status == 0 else {
-      throw UpdateError.command(
-        "candidate validation failed: \(validation.stderr)\(validation.stdout)")
+      throw UpdateError.command("candidate validation failed: \(validation.failure)")
     }
     guard validation.stdout.contains(options.config.validateMatch),
       validation.stdout.contains(releaseTag)
@@ -327,8 +326,7 @@ public final class Updater {
     let result = options.commandRunner.run(tool, args)
     if result.status != 0 {
       throw UpdateError.command(
-        "\(context): \(tool) \(args.joined(separator: " ")) failed: "
-          + "\(result.stderr)\(result.stdout)")
+        "\(context): \(tool) \(args.joined(separator: " ")) failed: \(result.failure)")
     }
     return result
   }
@@ -422,8 +420,7 @@ private func detachMountIfNeeded(attached: Bool, mountURL: URL, options: UpdateO
   if attached {
     let output = options.commandRunner.run("hdiutil", ["detach", mountURL.path])
     if output.status != 0 {
-      UpdateDiagnostics.warning(
-        "update detach \(mountURL.path) failed: \(output.stderr)\(output.stdout)")
+      UpdateDiagnostics.warning("update detach \(mountURL.path) failed: \(output.failure)")
     }
   }
 }

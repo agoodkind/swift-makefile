@@ -32,41 +32,48 @@ extension Lint {
     where Shell.sh("command -v \(tool)").status != 0 {
       Shell.run("brew", ["install", tool])
     }
-    guard Periphery.resolveBin() else { return false }
-    return Swiftcheck.resolveBin()
+    return Periphery.resolveBin()
   }
 
   // MARK: fmt
 
   @discardableResult
-  public static func runFmt(context _: PathContext) -> Bool {
+  public static func runFmt(context: PathContext) -> Bool {
     Output.info("fmt: formatting sources in place")
     let formatCommand = Env.words(Env.get("SWIFT_FORMAT", "xcrun swift-format"))
     let config = Env.get("SWIFT_MK_SWIFT_FORMAT_CONFIG", ".make/swift-format.json")
-    let targets = Env.words(Env.get("SWIFT_FORMAT_TARGETS", "Sources Tests Package.swift"))
+    guard
+      let targets = LintFileList.selected(context: context)?
+        .all(excluding: "SWIFT_FORMAT_EXCLUDE_PATHS")
+    else { return false }
+    guard !targets.isEmpty else { return true }
     let arguments =
       Array(formatCommand.dropFirst())
-      + ["format", "--in-place", "--recursive", "--configuration", config] + targets
+      + ["format", "--in-place", "--configuration", config] + targets
     let result = Shell.run(formatCommand[0], arguments)
     Output.emitStandardOutput(result.combined)
     return result.status == 0
   }
 
   @discardableResult
-  public static func runFormat(context _: PathContext) -> Bool {
+  public static func runFormat(context: PathContext) -> Bool {
     Output.info("lint-format: checking formatting")
     Capture.ensureMakeDir()
     let output = ".make/lint-format.out"
     let formatCommand = Env.words(Env.get("SWIFT_FORMAT", "xcrun swift-format"))
     let config = Env.get("SWIFT_MK_SWIFT_FORMAT_CONFIG", ".make/swift-format.json")
-    let lintFiles = Env.get("LINT_FILES")
-    let targets =
-      lintFiles.isEmpty
-      ? Env.words(Env.get("SWIFT_FORMAT_TARGETS", "Sources Tests Package.swift"))
-      : Env.words(lintFiles)
+    guard
+      let targets = LintFileList.selected(context: context)?
+        .all(excluding: "SWIFT_FORMAT_EXCLUDE_PATHS")
+    else {
+      Output.log("lint-format: FAILED")
+      Baseline.recordFailedGate("lint-format")
+      return false
+    }
+    guard !targets.isEmpty else { return true }
     let arguments =
       Array(formatCommand.dropFirst())
-      + ["lint", "--strict", "--recursive", "--configuration", config] + targets
+      + ["lint", "--strict", "--configuration", config] + targets
     let result = Shell.run(formatCommand[0], arguments, environment: lintEnvironment())
     Capture.write(result.combined, to: output)
     if !result.combined.isEmpty {
@@ -104,9 +111,13 @@ extension Lint {
   /// `SWIFT_GENERATE_CMD` is unaffected.
   @discardableResult
   public static func ensureGenerated() -> Bool {
-    guard SigningBuildConfig.checkSigningPreflight() else {
-      return false
+    if Env.get("SWIFT_MK_GENERATED") == "1" || Env.get("SWIFT_GENERATE_CMD").isEmpty {
+      return true
     }
+    return RequiredSettings.check(command: "generate") && generate()
+  }
+
+  static func generate() -> Bool {
     if Env.get("SWIFT_MK_GENERATED") == "1" {
       return true
     }
@@ -132,8 +143,7 @@ extension Lint {
 
   @discardableResult
   public static func runTest(context _: PathContext) -> Bool {
-    guard ensureGenerated() else {
-      Output.emitStandardError("test: SWIFT_GENERATE_CMD failed; not compiling\n")
+    guard BuildSettings.prepare("test"), generate() else {
       return false
     }
     let command = Env.get("SWIFT_TEST_CMD")
@@ -170,8 +180,7 @@ extension Lint {
     Output.info("audit: scanning dependencies")
     let scanner = Env.get("OSV_SCANNER", "osv-scanner")
     let root = Env.get("SWIFT_AUDIT_ROOT", ".")
-    let configured = Env.words(
-      Env.get("OSV_SCANNER_ARGS", "--allow-no-lockfiles"))
+    let configured = ["--allow-no-lockfiles", "--config", ".make/osv-scanner.toml"]
     let lockfiles = AuditLockfiles.discover(root: root)
     let args = AuditLockfiles.scannerArguments(configured: configured, lockfiles: lockfiles)
     Output.debug("audit: scanning \(lockfiles.count) git-visible lockfile(s)")
@@ -222,10 +231,6 @@ extension Lint {
   /// without collapsing the visible gate list back into one combined job.
   @discardableResult
   public static func runQualityGuard(context: PathContext) -> Bool {
-    guard SigningBuildConfig.checkSigningPreflight() else {
-      Output.log("\n1 check failed: preflight")
-      return false
-    }
     let preflightResult = Preflight.checkFiles(preflightRequirements())
     guard preflightResult.ok else {
       Output.log("\n1 check failed: preflight")
@@ -250,82 +255,80 @@ extension Lint {
 
   @discardableResult
   public static func runLint(context: PathContext) -> Bool {
+    runLint(context: context, stage: .sources)
+  }
+
+  enum Stage {
+    case sources
+    case build
+    case quality
+  }
+
+  static func runLint(context: PathContext, stage: Stage) -> Bool {
+    guard Env.get("LINT_FILES").isEmpty, Env.get("LINT_LINE_RANGES").isEmpty else {
+      Output.error("lint: clear LINT_FILES and LINT_LINE_RANGES or run make lint-files.")
+      return false
+    }
     Output.info("lint: running gate chain")
-    guard runQualityGuard(context: context) else { return false }
-    let gates = Env.words(
-      Env.get(
-        "LINT_GATES",
-        "lint-swiftlint lint-format lint-complexity lint-deadcode swiftcheck-extra"))
+    if stage == .build {
+      guard runQualityGuard(context: context) else { return false }
+    } else {
+      guard runBuildToolingAudit(context: context) else { return false }
+    }
+    var gates = ["lint-swiftlint", "lint-format", "lint-complexity"]
+    if stage != .sources || DeadcodeScan.onDiskProject() != nil
+      || (Env.get("SWIFT_GENERATE_CMD").isEmpty
+        && FileManager.default.fileExists(atPath: "Package.swift"))
+    {
+      gates.append("lint-targets")
+    }
+    if stage == .build { gates.append("lint-deadcode") }
+    gates.append("swiftcheck-extra")
+    if stage == .build, !Env.get("SWIFT_LOG_AUDIT_CMD").isEmpty { gates.append("log-audit") }
+    let scan = SwiftlintScan(context: context)
     let items = gates.map { gate in
       GateItem(name: gate) {
-        runGate(named: gate, context: context)
+        runGate(named: gate, context: context, scan: scan)
       }
     }
     let failed = GateDisplay.runGates(title: "Lint gates", items: items)
-    if failed.isEmpty { return true }
-
-    if bypassActive() {
-      Output.log("LINT FINDINGS NON-BLOCKING via BYPASS_LINT")
-      return true
-    }
-    return false
+    return failed.isEmpty
   }
 
-  /// Run one named gate in-process, mapping each canonical gate name to its
-  /// in-process function so the whole chain runs in a single process with no
-  /// recursive make and no env hand-off, the way go-mk's build-check runs its
-  /// gates. A name outside the canonical set falls back to a recursive make
-  /// target, so a consumer can still register a custom gate through LINT_GATES.
-  static func runGate(named gate: String, context: PathContext) -> Bool {
+  static func runGate(
+    named gate: String, context: PathContext, scan: SwiftlintScan
+  ) -> Bool {
     Output.debug("lint: running gate \(gate)")
     switch gate {
     case "lint-swiftlint":
-      return runSwiftlint(context: context)
+      return checkSwiftlint(context: context, scan: scan)
     case "lint-format":
       return runFormat(context: context)
     case "lint-complexity":
-      return runComplexity(context: context)
+      return checkComplexity(context: context, scan: scan)
+    case "lint-targets":
+      return TargetMembership.inspect(context: context)
     case "lint-deadcode":
       return runDeadcode(context: context)
     case "swiftcheck-extra":
       return Swiftcheck.runGate(context: context)
+    case "log-audit":
+      return runLogAudit(context: context)
     default:
-      let make = Env.get("SWIFT_MK_RECURSIVE_MAKE", Env.get("MAKE", "make"))
-      let makeArgs = Env.words(Env.get("SWIFT_MK_RECURSIVE_MAKE_ARGS"))
-      let result = Shell.run(
-        make, makeArgs + [gate], environment: ["_SWIFT_MK_PROVISIONED": "1"])
-      Output.emitStandardOutput(result.combined)
-      return result.status == 0
+      Output.error("lint: unknown gate \(gate)")
+      return false
     }
   }
 
-  /// Whether the lint bypass is active: BYPASS_LINT holds today's token and
-  /// BYPASS_CONFIRM is affirmative. Prints nothing, so the lint chain and the
-  /// build-check orchestrator can both consult it. BYPASS_TOKEN_CMD overrides
-  /// the native token fetch when set.
-  public static func bypassActive() -> Bool {
-    TokenGate.passesNative(
-      confirmValue: Env.get("BYPASS_CONFIRM"),
-      tokenValue: Env.get("BYPASS_LINT"),
-      tokenCommandOverride: Env.get("BYPASS_TOKEN_CMD")
-    )
-  }
-
-  /// Run the full non-test quality gate: the lint chain, then the dependency
-  /// audit, then the log audit when SWIFT_LOG_AUDIT_CMD is set. Every step runs
-  /// and prints. A valid bypass does not skip any step; it only makes a failed
-  /// run non-blocking by returning success at the end. Returns true when every
-  /// step passed, or when a valid bypass is active.
+  /// Run every quality check and fail the build if any check fails.
   @discardableResult
   public static func runBuildCheck(context: PathContext) -> Bool {
-    var passed = runLint(context: context)
+    runBuildCheck(context: context, stage: .sources)
+  }
+
+  static func runBuildCheck(context: PathContext, stage: Stage) -> Bool {
+    var passed = runLint(context: context, stage: stage)
     passed = runAudit(context: context) && passed
-    if !Env.get("SWIFT_LOG_AUDIT_CMD").isEmpty {
-      passed = runLogAudit(context: context) && passed
-    }
-    if !passed, bypassActive() {
-      return true
-    }
     return passed
   }
 
@@ -338,29 +341,47 @@ extension Lint {
 
   @discardableResult
   public static func runLintFiles(context: PathContext) -> Bool {
-    var ok = runSwiftlint(context: context)
+    let scan = SwiftlintScan(context: context)
+    var ok = checkSwiftlint(context: context, scan: scan)
     ok = runFormat(context: context) && ok
-    ok = runComplexity(context: context) && ok
+    ok = checkComplexity(context: context, scan: scan) && ok
     ok = Swiftcheck.runGate(context: context) && ok
     return ok
   }
 
   @discardableResult
   public static func runLintDiff(context: PathContext) -> Bool {
-    let staged = Shell.sh("git diff --cached --name-only --diff-filter=ACMR -- '*.swift'")
-      .stdout
-    let files = staged.split(separator: "\n").map(String.init)
+    // --relative lists paths from the working directory, which can be a nested package.
+    let stagedDiff = ["-c", "core.quotePath=false", "diff", "--cached", "--relative"]
+    let staged = Shell.run(
+      "git", stagedDiff + ["--name-only", "-z", "--diff-filter=ACMR", "--", "*.swift"])
+    let changes = Shell.run(
+      "git",
+      stagedDiff + ["--unified=0", "--src-prefix=a/", "--dst-prefix=b/", "--", "*.swift"])
+    guard staged.status == 0 else {
+      Output.error("lint-diff: git exited \(staged.status): \(staged.combined)")
+      return false
+    }
+    guard changes.status == 0 else {
+      Output.error("lint-diff: git exited \(changes.status): \(changes.combined)")
+      return false
+    }
+    let files = staged.stdout
+      .split(separator: "\u{0}")
+      .map(String.init)
+      .filter { FileManager.default.fileExists(atPath: context.pwd + $0) }
     if files.isEmpty { return true }
     Capture.ensureMakeDir()
-    let diff = Shell.sh("git diff --cached --unified=0 -- '*.swift'").stdout
-    let ranges = Capture.diffRanges(diff)
+    let ranges = Capture.diffRanges(changes.stdout)
     let rangesPath = ".make/lint-diff.ranges"
     do {
       try Text.writeLines(serializeRanges(ranges), to: rangesPath)
     } catch {
       Output.error("lint-diff: could not write ranges to \(rangesPath): \(error)")
+      return false
     }
-    setenv("LINT_FILES", files.joined(separator: " "), 1)
+    // The new line after each path keeps the spaces in a file name.
+    setenv("LINT_FILES", files.map { $0 + "\n" }.joined(), 1)
     setenv("LINT_LINE_RANGES", rangesPath, 1)
     return runLintFiles(context: context)
   }

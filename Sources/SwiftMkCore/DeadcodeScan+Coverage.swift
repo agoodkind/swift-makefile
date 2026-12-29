@@ -36,6 +36,8 @@ extension DeadcodeScan {
   private static func coverageGenerator() -> Toolchain.Generator {
     let fallback = Toolchain.Generator.tuist
     let raw = Env.get("SWIFT_XCODE_GENERATOR", fallback.rawValue)
+    // Xcode builds a committed project directly, just like the output of XcodeGen.
+    if raw == "xcode" { return .xcodegen }
     guard let generator = Toolchain.Generator(rawValue: raw) else {
       Output.error(
         "deadcode: unknown SWIFT_XCODE_GENERATOR '\(raw)', using \(fallback.rawValue)")
