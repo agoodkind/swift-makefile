@@ -78,7 +78,7 @@ enum BuildPipelineTests {
   static func qualityDoesNotRequireSigningSettings() {
     let recording = Recording()
     #expect(recording.run(configured: false, kind: .verifyQuality) == 0)
-    #expect(recording.events == ["quality"])
+    #expect(recording.events == ["generate", "quality"])
   }
 
   private final class Recording {
