@@ -14,16 +14,6 @@ validate_build() {
     fi
 }
 
-include_linux() {
-    # Dry runs package only the macOS artifacts.
-    if [[ -z "${RELEASE_TRACK:-}" ]]; then
-        return
-    fi
-    local directory="${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory.}"
-    cp "$directory/linux-dist/$LINUX_ASSET" "$DIST/$LINUX_ASSET"
-    ASSETS+=("$LINUX_ASSET")
-}
-
 main() {
     local root
     local -a package_args=(
@@ -36,7 +26,6 @@ main() {
     cd "$root/.."
     validate_build
     mkdir -p "$DIST"
-    include_linux
 
     git archive --format tar.gz --output "$DIST/${ASSETS[0]}" HEAD
     bash scripts/test-scaffold.sh "$ENGINE"

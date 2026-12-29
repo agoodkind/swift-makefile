@@ -123,43 +123,9 @@ jobs:
     if: ${{ github.repository == 'agoodkind/swift-makefile' }}
     uses: ./.github/workflows/_swift-image.yml
 
-  build-linux-engine:
-    name: Build Linux engine
-    if: ${{ github.repository == 'agoodkind/swift-makefile' }}
-    needs: swift-image
-    runs-on: ubuntu-latest
-    container: ${{ needs.swift-image.outputs.image }}
-    permissions:
-      contents: read
-    env:
-      SWIFT_MK_CI_PROJECT: .
-      XDG_CACHE_HOME: /tmp/swiftpm-cache
-    steps:
-      - name: Check out the swift-makefile engine
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .swift-makefile
-          fetch-depth: 1
-
-      - name: Cache SwiftPM dependency resolution
-        uses: actions/cache@v6
-        with:
-          path: /tmp/swiftpm-cache/org.swift.swiftpm
-          key: swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-makefile/Package.swift', '.swift-makefile/Package.resolved') }}
-          restore-keys: |
-            swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Share the Linux engine
-        uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
-        with:
-          engine: share
-
   source:
     name: Resolve Release Source
-    needs: [build-linux-engine]
-    if: ${{ !cancelled() && (needs.build-linux-engine.result == 'success' || needs.build-linux-engine.result == 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
       SWIFT_MK_CI_PROJECT: .
@@ -182,7 +148,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Resolve source
         id: resolve
@@ -216,7 +182,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Plan runner
         id: plan
@@ -258,7 +224,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
       - name: Compute release metadata
         id: meta
         env:
@@ -275,12 +241,21 @@ jobs:
     container: ${{ needs.swift-image.outputs.image }}
     permissions:
       contents: read
+    env:
+      XDG_CACHE_HOME: /tmp/swiftpm-cache
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.meta.outputs.source_sha }}
       - name: Configure Git for the container checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache SwiftPM dependency resolution
+        uses: actions/cache@v6
+        with:
+          path: /tmp/swiftpm-cache/org.swift.swiftpm
+          key: swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: |
+            swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Make for the archive test
         run: |
           apt-get update
@@ -300,10 +275,9 @@ jobs:
 
   watch-build-queue:
     name: Watch Build Queue
-    needs: [meta, plan-runners, build-linux-release]
+    needs: [meta, plan-runners]
     if: >-
       ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' &&
-          (needs.build-linux-release.result == 'success' || needs.build-linux-release.result == 'skipped') &&
           needs.plan-runners.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
     env:
@@ -323,7 +297,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Watch the pool queue
         env:
@@ -333,10 +307,8 @@ jobs:
 
   build:
     name: Build
-    needs: [meta, plan-runners, build-linux-release]
-    if: >-
-      ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' &&
-          (needs.build-linux-release.result == 'success' || needs.build-linux-release.result == 'skipped') }}
+    needs: [meta, plan-runners]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' }}
     runs-on: ${{ needs.plan-runners.outputs.build_label }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
@@ -394,13 +366,6 @@ jobs:
           IDENTITY_NAME: ${{ inputs.signing-identity-name }}
         run: '"${SWIFT_MK_BIN}" signing-import --identity-name "$IDENTITY_NAME" >> "$GITHUB_OUTPUT"'
 
-      - name: Download the Linux engine
-        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
-        uses: actions/download-artifact@v8
-        with:
-          name: swift-mk-linux-${{ github.run_id }}
-          path: ${{ runner.temp }}/linux-dist
-
       - name: Build release artifacts
         env:
           BUILD_TARGET: ${{ inputs.build-target }}
@@ -439,12 +404,6 @@ jobs:
           output-file: ${{ inputs.dist-dir }}/sbom-${{ needs.meta.outputs.release_tag }}.spdx.json
           upload-artifact: false
 
-      - name: Attest provenance
-        if: ${{ inputs.attest && inputs.notarize-pattern != '' }}
-        uses: actions/attest@v4.2.2
-        with:
-          subject-checksums: ${{ inputs.dist-dir }}/checksums.txt
-
       - name: Attest the software bill of materials
         if: ${{ inputs.attest && inputs.sbom-subject-path != '' && inputs.notarize-pattern != '' }}
         uses: actions/attest@v4.2.2
@@ -460,11 +419,16 @@ jobs:
 
   publish:
     name: Publish
-    needs: [meta, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [meta, build, build-linux-release]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          (needs.build-linux-release.result == 'success' || needs.build-linux-release.result == 'skipped') }}
     runs-on: ${{ inputs.publish-runner }}
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -481,6 +445,12 @@ jobs:
         with:
           name: release-dist-stapled-${{ needs.meta.outputs.tag }}
           path: ${{ inputs.dist-dir }}
+      - name: Download the Linux engine
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: swift-mk-linux-${{ github.run_id }}
+          path: ${{ inputs.dist-dir }}
       - name: Install the released engine for a consumer
         if: ${{ github.repository != 'agoodkind/swift-makefile' }}
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
@@ -489,6 +459,12 @@ jobs:
         env:
           DIST_DIR: ${{ inputs.dist-dir }}
         run: bash .swift-makefile/scripts/release-checksums.sh verify "${DIST_DIR}"
+      - name: Record the Linux engine checksum
+        if: ${{ github.repository == 'agoodkind/swift-makefile' }}
+        shell: bash
+        env:
+          DIST_DIR: ${{ inputs.dist-dir }}
+        run: bash scripts/release-checksums.sh append "${DIST_DIR}" swift-mk_linux_amd64.tar.gz
       - name: Use the verified archive to publish the engine
         if: ${{ github.repository == 'agoodkind/swift-makefile' }}
         env:
@@ -496,6 +472,11 @@ jobs:
           RELEASE_SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
           DIST_DIR: ${{ inputs.dist-dir }}
         run: bash scripts/release-linux.sh publish
+      - name: Attest provenance
+        if: ${{ inputs.attest && inputs.notarize-pattern != '' }}
+        uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: ${{ inputs.dist-dir }}/checksums.txt
       - name: Publish release
         env:
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
@@ -527,7 +508,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Watch the pool queue
         env:

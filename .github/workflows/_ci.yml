@@ -140,15 +140,16 @@ jobs:
           restore-keys: |
             swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Share the Linux engine
+      - name: Build and check the Linux engine
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: share
+          engine: install
+      - name: Verify the Linux CLI
+        run: '"${SWIFT_MK_BIN}" ci --help'
 
   changes:
     name: Changes
-    needs: [build-linux-engine]
-    if: ${{ !cancelled() && (needs.build-linux-engine.result == 'success' || needs.build-linux-engine.result == 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
@@ -172,7 +173,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Detect changes
         id: detect
@@ -191,8 +192,7 @@ jobs:
     name: Wait for Downstack CI
     env:
       SWIFT_MK_CI_PROJECT: .
-    needs: [build-linux-engine]
-    if: ${{ !cancelled() && (needs.build-linux-engine.result == 'success' || needs.build-linux-engine.result == 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # GitHub stops a hosted job after 360 minutes.
     timeout-minutes: 350
@@ -211,7 +211,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Wait for downstack CI
         run: '"${SWIFT_MK_BIN}" wait-for-downstack'
@@ -250,7 +250,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Plan runner
         id: route
@@ -292,7 +292,7 @@ jobs:
       - name: Setup Linux swift-mk
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
 
       - name: Watch the pool queue
         env:
@@ -343,7 +343,7 @@ jobs:
   verify-hosted:
     name: Verify (github-hosted retry)
     needs: [route-verify, verify-pool]
-    if: ${{ !cancelled() && needs.route-verify.outputs.on_pool == 'true' && needs.verify-pool.result != 'success' }}
+    if: ${{ !cancelled() && needs.route-verify.outputs.on_pool == 'true' && needs.verify-pool.result != 'success' && needs.verify-pool.outputs.failure-kind != 'code' }}
     uses: ./.github/workflows/_verify.yml
     permissions:
       contents: read
@@ -378,14 +378,16 @@ jobs:
     # GitHub accepts a skipped required check. Verify runs and fails when an earlier
     # job did not succeed.
     if: ${{ !cancelled() }}
-    needs: [route-verify, verify-pool, verify-hosted]
+    needs: [route-verify, verify-pool, verify-hosted, build-linux-engine]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - name: Require Verify to pass
-        if: ${{ needs.verify-pool.result != 'success' && needs.verify-hosted.result != 'success' }}
+        if: >-
+          ${{ (needs.verify-pool.result != 'success' && needs.verify-hosted.result != 'success') ||
+              (needs.build-linux-engine.result != 'success' && needs.build-linux-engine.result != 'skipped') }}
         run: |
-          printf 'Verify did not succeed (pool=%s, hosted=%s)\n' "${{ needs.verify-pool.result }}" "${{ needs.verify-hosted.result }}" >&2
+          printf 'Verify did not succeed (pool=%s, hosted=%s, linux=%s)\n' "${{ needs.verify-pool.result }}" "${{ needs.verify-hosted.result }}" "${{ needs.build-linux-engine.result }}" >&2
           exit 1
