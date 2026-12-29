@@ -24,6 +24,67 @@ struct CIWorkflowSupport {
     let environment: [String: String]
     let input: String?
     let stream: Bool
+    let sensitiveValues: [String]
+
+    init(
+      executable: String,
+      arguments: [String],
+      environment: [String: String],
+      input: String?,
+      stream: Bool,
+      sensitiveValues: [String] = []
+    ) {
+      self.executable = executable
+      self.arguments = arguments
+      self.environment = environment
+      self.input = input
+      self.stream = stream
+      self.sensitiveValues = sensitiveValues
+    }
+  }
+
+  /// Buffers streamed bytes to newline boundaries and redacts sensitive values
+  /// before forwarding, so long-running commands with credentials in their
+  /// environment still stream live output without leaking secrets across chunks.
+  final class RedactingLineForwarder: @unchecked Sendable {
+    private let lock = NSLock()
+    private let sensitiveValues: [String]
+    private var pending = Data()
+
+    init(sensitiveValues: [String]) {
+      self.sensitiveValues = sensitiveValues
+    }
+
+    func append(_ chunk: Data) -> Data {
+      guard !chunk.isEmpty else { return Data() }
+      let ready: Data
+      lock.lock()
+      pending.append(chunk)
+      if let newlineIndex = pending.lastIndex(of: UInt8(ascii: "\n")) {
+        let split = pending.index(after: newlineIndex)
+        ready = Data(pending[..<split])
+        pending = Data(pending[split...])
+      } else {
+        ready = Data()
+      }
+      lock.unlock()
+      return redactData(ready)
+    }
+
+    func flush() -> Data {
+      lock.lock()
+      let remaining = pending
+      pending = Data()
+      lock.unlock()
+      return redactData(remaining)
+    }
+
+    private func redactData(_ data: Data) -> Data {
+      guard !data.isEmpty else { return Data() }
+      guard !sensitiveValues.isEmpty else { return data }
+      let text = Output.decodeCapturedUTF8(data)
+      return Data(CIWorkflowSupport.redactText(text, values: sensitiveValues).utf8)
+    }
   }
 
   var environment = ProcessInfo.processInfo.environment
@@ -36,6 +97,7 @@ struct CIWorkflowSupport {
 
   func make(target: String, release: Bool = false, provisioning: Bool = false) throws {
     Output.debug("ci: running make \(target)")
+    log("ci: running make \(target)")
     var arguments = [target] + Env.shellWords(value("MAKE_ARGS") ?? "")
     if let identity = value("CERT_SHA1") {
       arguments.append("CODE_SIGN_IDENTITY=\(identity)")
@@ -84,6 +146,7 @@ struct CIWorkflowSupport {
   private static let appStoreKeys = [
     "APPLE_NOTARY_KEY_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID",
   ]
+  private static let minimumMultilineRedactionLength = 8
   private static let githubKeys = ["GH_TOKEN", "GITHUB_TOKEN"]
   private static let sensitiveKeys =
     appStoreKeys + githubKeys + [
@@ -105,9 +168,29 @@ struct CIWorkflowSupport {
   }
 
   func redact(_ text: String, including secret: String? = nil) -> String {
-    var values = Self.sensitiveKeys.compactMap(value)
-    if let secret, !secret.isEmpty { values.append(secret) }
-    return values.sorted { $0.count > $1.count }.reduce(text) { message, sensitive in
+    Self.redactText(text, values: sensitiveValues(including: secret))
+  }
+
+  func sensitiveValues(including secret: String? = nil) -> [String] {
+    var raw = Self.sensitiveKeys.compactMap(value)
+    if let secret, !secret.isEmpty { raw.append(secret) }
+    var expanded: [String] = []
+    for item in raw {
+      expanded.append(item)
+      if item.contains(where: \.isNewline) {
+        for line in item.split(whereSeparator: \.isNewline) {
+          let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+          if trimmed.count >= Self.minimumMultilineRedactionLength {
+            expanded.append(trimmed)
+          }
+        }
+      }
+    }
+    return Array(Set(expanded)).sorted { $0.count > $1.count }
+  }
+
+  static func redactText(_ text: String, values: [String]) -> String {
+    values.reduce(text) { message, sensitive in
       message.replacingOccurrences(of: sensitive, with: "[redacted]")
     }
   }
@@ -121,13 +204,13 @@ struct CIWorkflowSupport {
     stream: Bool = false
   ) throws -> String {
     let child = childEnvironment(executable, arguments)
-    let forward = stream && !Self.sensitiveKeys.contains { child[$0] != nil }
     let command = Command(
       executable: executable,
       arguments: arguments,
       environment: child,
       input: input,
-      stream: forward
+      stream: stream,
+      sensitiveValues: sensitiveValues(including: secret)
     )
     let result: Shell.Result
     do {
@@ -142,9 +225,6 @@ struct CIWorkflowSupport {
       let message = "\(executable) exited \(result.status).\n\(detail)"
       log(message)
       throw Failure(message)
-    }
-    if stream, !forward, !result.combined.isEmpty {
-      log(redact(result.combined, including: secret))
     }
     return result.stdout
   }
@@ -172,25 +252,39 @@ struct CIWorkflowSupport {
     let stdin = Pipe()
     if command.input != nil { process.standardInput = stdin }
     try process.run()
-    let out = drain(stdout, stream: command.stream)
-    let err = drain(stderr, stream: command.stream)
+    let outForwarder =
+      command.stream
+      ? RedactingLineForwarder(sensitiveValues: command.sensitiveValues) : nil
+    let errForwarder =
+      command.stream
+      ? RedactingLineForwarder(sensitiveValues: command.sensitiveValues) : nil
+    let out = drain(stdout, forwarder: outForwarder)
+    let err = drain(stderr, forwarder: errForwarder)
     if let input = command.input {
       try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
       try stdin.fileHandleForWriting.close()
     }
     let status = Shell.waitForDirectProcess(process, drains: [out, err])
+    if let remainder = outForwarder?.flush(), !remainder.isEmpty {
+      Output.forwardStandardError(remainder)
+    }
+    if let remainder = errForwarder?.flush(), !remainder.isEmpty {
+      Output.forwardStandardError(remainder)
+    }
     return Shell.Result(
       status: status,
       stdout: Output.decodeCapturedUTF8(out.snapshot()),
       stderr: Output.decodeCapturedUTF8(err.snapshot()))
   }
 
-  private static func drain(_ pipe: Pipe, stream: Bool) -> ForwardingDrain {
+  private static func drain(_ pipe: Pipe, forwarder: RedactingLineForwarder?) -> ForwardingDrain {
     ForwardingDrain(
       handle: pipe.fileHandleForReading,
       capturing: true,
       onChunk: { data in
-        if stream { Output.forwardStandardError(data) }
+        if let output = forwarder?.append(data), !output.isEmpty {
+          Output.forwardStandardError(output)
+        }
       }, onCloseError: { Output.logError($0) })
   }
 }

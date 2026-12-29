@@ -219,4 +219,33 @@ enum CIExecutionTests {
         "app-26.12.28.dmg", "--binary", "app", "--team-id", "team", "--require-signature",
       ])
   }
+
+  @Test
+  static func releaseBuildStreamsLiveEvenWithNotaryCredentialsInEnvironment() throws {
+    let runner = try fixture()
+    defer { removeTemporary(runner.directory.path) }
+    try Data("abc".utf8).write(to: runner.directory.appendingPathComponent("app.dmg"))
+    let workflow = runner.workflow([
+      "NOTARIZE": "true", "NOTARIZE_PATTERN": "*.dmg",
+    ])
+    try CIRelease(workflow: workflow).build()
+    let makeCall = try #require(runner.calls.first { $0.executable == "make" })
+    let notarizeCall = try #require(runner.calls.first { $0.arguments.first == "notarize" })
+    #expect(makeCall.stream)
+    #expect(makeCall.sensitiveValues.contains("fixture-key"))
+    #expect(notarizeCall.stream)
+    #expect(runner.log.contains("ci: running make release-build"))
+  }
+
+  @Test
+  static func redactingLineForwarderStreamsCompleteLinesAndRedactsAcrossChunks() {
+    let forwarder = CIWorkflowSupport.RedactingLineForwarder(
+      sensitiveValues: ["super-secret-token"])
+    let first = forwarder.append(Data("building with super-".utf8))
+    #expect(first.isEmpty)
+    let second = forwarder.append(Data("secret-token done\ntrailing".utf8))
+    #expect(String(decoding: second, as: UTF8.self) == "building with [redacted] done\n")
+    let remainder = forwarder.flush()
+    #expect(String(decoding: remainder, as: UTF8.self) == "trailing")
+  }
 }
