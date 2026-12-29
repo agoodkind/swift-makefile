@@ -49,11 +49,6 @@ public struct GitIdentity: Equatable, Sendable {
     return .success(GitIdentity(name: configuredName, email: configuredEmail))
   }
 
-  /// Unescaped tokens for Xcode FILEHEADER templates.
-  public var headerValues: [String: String] {
-    ["GIT_USER_EMAIL": email, "GIT_USER_NAME": name]
-  }
-
   /// Regex-escaped tokens for SwiftLint `file_header.required_pattern`.
   public var regexEscapedHeaderValues: [String: String] {
     [

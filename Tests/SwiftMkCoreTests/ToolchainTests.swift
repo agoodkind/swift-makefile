@@ -159,7 +159,10 @@ func toolchainTuistBuildPassesDerivedDataAndSettingsForPackaging() {
 func toolchainTuistTestUsesNativeTuistWithSelectiveTestingDisabled() {
   let request = Toolchain.Request(generator: .tuist, scheme: "App", configuration: "Debug")
   let args = Toolchain.tuistTestArguments(request)
-  #expect(args == ["test", "App", "--configuration", "Debug", "--no-selective-testing"])
+  #expect(
+    args.prefix { $0 != "--" } == [
+      "test", "App", "--configuration", "Debug", "--no-selective-testing",
+    ])
 }
 
 @Test
@@ -174,7 +177,7 @@ func toolchainTuistTestPinsDerivedDataPathWhenSet() {
   )
   let args = Toolchain.tuistTestArguments(request)
   #expect(
-    args == [
+    args.prefix { $0 != "--" } == [
       "test", "App", "--configuration", "Debug", "--no-selective-testing",
       "--derived-data-path", ".derived-data",
     ])
@@ -194,11 +197,8 @@ func toolchainTuistTestForwardsExtraSettingsAfterPassthroughSeparator() {
     extraSettings: ["SMC_FAN_HELPER_APP": "/tmp/Helper.app"]
   )
   let args = Toolchain.tuistTestArguments(request)
-  #expect(
-    args == [
-      "test", "FanCurve", "--configuration", "Debug", "--no-selective-testing",
-      "--derived-data-path", "build", "--", "SMC_FAN_HELPER_APP=/tmp/Helper.app",
-    ])
+  #expect(args.filter { $0 == "--" }.count == 1)
+  #expect(args.last == "SMC_FAN_HELPER_APP=/tmp/Helper.app")
 }
 
 @Test
@@ -207,7 +207,8 @@ func toolchainTuistTestPassesProvisioningFlagWithoutBuildSettings() throws {
   let request = Toolchain.Request(
     generator: .tuist, scheme: "App", extraArguments: flags)
   let args = Toolchain.tuistTestArguments(request)
-  #expect(args.suffix(2) == ["--", "-allowProvisioningUpdates"])
+  #expect(args.contains("--"))
+  #expect(args.last == "-allowProvisioningUpdates")
 }
 
 @Test
@@ -238,16 +239,25 @@ func toolchainRejectsIncompleteProvisioningKey() {
 }
 
 @Test
-func toolchainTuistTestOmitsPassthroughSeparatorWithoutSettings() {
-  // No extra settings means no trailing `--`, so the existing zero-setting test
-  // path is unchanged.
+func toolchainTestForwardsFiltersAndKeepsExplicitCacheSettings() {
+  let filter = "-only-testing:Suite/Case"
+  let cache = "COMPILATION_CACHE_ENABLE_CACHING=YES"
   let request = Toolchain.Request(
     generator: .tuist,
     scheme: "App",
-    configuration: "Debug",
-    workspace: "App.xcworkspace"
-  )
-  #expect(!Toolchain.tuistTestArguments(request).contains("--"))
+    workspace: "App.xcworkspace",
+    extraSettings: ["SWIFT_ENABLE_PREFIX_MAPPING": "NO"],
+    extraArguments: [filter],
+    cacheArguments: [cache, "SWIFT_ENABLE_PREFIX_MAPPING=YES"])
+  let tuist = Toolchain.tuistTestArguments(request)
+  let forwarded = Array(tuist.drop { $0 != "--" }.dropFirst())
+  let xcode = Toolchain.xcodebuildArguments(request, actions: ["test"])
+  for arguments in [forwarded, xcode] {
+    #expect(arguments.filter { $0 == cache }.count == 1)
+    #expect(arguments.contains("SWIFT_ENABLE_PREFIX_MAPPING=NO"))
+    #expect(!arguments.contains("SWIFT_ENABLE_PREFIX_MAPPING=YES"))
+    #expect(arguments.contains(filter))
+  }
 }
 
 @Test

@@ -15,43 +15,6 @@ import Testing
 
 enum BuildTests {}
 
-@Test
-func inlineGatesSkipUnderGitHubActions() {
-  // A real CI run sets GITHUB_ACTIONS=true and a non-empty GITHUB_RUN_ID. The
-  // gate runs as its own decoupled CI job, so `build` must not re-run it inline.
-  #expect(
-    !Build.runsInlineGates(
-      githubActions: "true", githubRunId: "123456789", skipInlineGates: ""))
-}
-
-@Test
-func inlineGatesSkipWhenExplicitlyRequested() {
-  #expect(
-    !Build.runsInlineGates(
-      githubActions: "", githubRunId: "", skipInlineGates: "1"))
-}
-
-@Test
-func inlineGatesRunLocally() {
-  // No GitHub Actions environment is a local or agent run, where `build` is the
-  // unbypassable chokepoint and must run the gates inline.
-  #expect(
-    Build.runsInlineGates(
-      githubActions: "", githubRunId: "", skipInlineGates: ""))
-  #expect(
-    Build.runsInlineGates(
-      githubActions: "false", githubRunId: "", skipInlineGates: ""))
-}
-
-@Test
-func inlineGatesRunWhenRunIdMissing() {
-  // GITHUB_ACTIONS alone is not a CI run: without a run id there is no decoupled
-  // gate job, so the inline gate must still fire rather than silently vanish.
-  #expect(
-    Build.runsInlineGates(
-      githubActions: "true", githubRunId: "", skipInlineGates: ""))
-}
-
 // MARK: - Compile-cache flags on hand-written commands
 
 /// The flags a real toolchain would produce, with a path that a naive space-joined
@@ -118,11 +81,7 @@ func shellQuotingEscapesEmbeddedSingleQuotes() {
 
 @Test
 func aPassedCommandWinsAndNeverEntersTheEnvironment() {
-  // `release-build` passes its command as an argument rather than through
-  // SWIFT_BUILD_CMD. swift.mk exports that variable and defaults it with `?=`, so an
-  // inherited value wins over the default: a release command that recurses into make
-  // had the nested make read the release command back as its build command and re-enter
-  // the build, until the runner ran out of processes at 256 levels deep.
+  // A nested Make invocation must read the project build command from the environment.
   let saved = Environment.snapshot(["SWIFT_BUILD_CMD"])
   defer { saved.restore() }
 

@@ -9,11 +9,12 @@ concurrency:
   cancel-in-progress: true
 
 # A called workflow cannot hold a permission the caller withheld, so the stage
-# check runs the Verify job publishes need `checks: write` granted here.
+# statuses the Verify job publishes need `statuses: write` granted here.
 permissions:
   contents: read
   actions: write
-  checks: write
+  statuses: write
+  id-token: write
 
 jobs:
   # The caller job id is the middle segment of every reusable-workflow status
@@ -22,10 +23,8 @@ jobs:
     if: github.event.pull_request.draft == false
     uses: ./.github/workflows/_ci.yml
     with:
-      extra-targets: '["smoke-fetch"]'
-      # Try the M1 self-hosted pool first; plan-runners falls back to hosted when
-      # the pool is unavailable. The bearer token rides secrets: inherit.
       local-pool-capacity-url: ${{ vars.BROKER_CAPACITY_URL }}
+      brew-packages: xcodegen
       # Run the signed release stages inside Verify, on the machine whose
       # compilation cache the verify build just filled, so a pull request takes
       # one macOS slot instead of racing the release workflow for a second.
@@ -40,3 +39,16 @@ jobs:
       apple-team-id: ${{ vars.APPLE_TEAM_ID }}
       import-signing-cert: true
     secrets: inherit
+
+  smoke-fetch:
+    if: github.event.pull_request.draft == false
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Verify a fresh engine download
+        run: bash scripts/swift-mk-bootstrap.sh

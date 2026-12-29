@@ -58,11 +58,31 @@ public enum CachePaths {
 
   public struct Resolved: Equatable {
     public var dependency: [String]
+    /// C and C++ compiler caches (`ccache` and `sccache`). Kept in a rolling bucket so
+    /// default-branch runs refresh them without freezing under the dependency key.
+    public var ccache: [String]
+    /// Consumer-declared `EXTRA_CACHE_PATHS`. Kept in its own rolling bucket so hosted
+    /// runs keep caching external build products alongside remote CAS.
+    public var extra: [String]
     public var build: [String]
     /// The compile-cache (CAS) stores. A build product, not a downloaded input, so it
     /// is kept in its own bucket: the CI plan keys it as a rolling per-writer cache so
     /// a non-compiling gate cannot freeze it, unlike the shared dependency bucket.
     public var compile: [String]
+
+    public init(
+      dependency: [String],
+      build: [String],
+      compile: [String],
+      ccache: [String] = [],
+      extra: [String] = []
+    ) {
+      self.dependency = dependency
+      self.ccache = ccache
+      self.extra = extra
+      self.build = build
+      self.compile = compile
+    }
   }
 
   /// The DerivedData subdirectories always worth caching: the incremental build
@@ -86,10 +106,12 @@ public enum CachePaths {
       "\(home)/.local/share/mise/installs",
       "\(home)/.local/share/mise/plugins",
       "\(home)/Library/Caches/org.swift.swiftpm",
+      "Tuist/.build",
+    ]
+    let ccache = [
       "\(home)/Library/Caches/ccache",
       "\(home)/Library/Caches/Mozilla.sccache",
       "\(home)/.cache/sccache",
-      "Tuist/.build",
     ]
     // The engine's shared content-addressed caches. These were never persisted by
     // the former shell script, so each CI run rebuilt the module cache and re-cloned
@@ -116,10 +138,8 @@ public enum CachePaths {
 
     var build = [
       ".build",
-      "swiftcheck/.build",
       "Tools/.build",
       ".make/swift-mk-build",
-      ".make/swiftcheck/.build",
     ]
     // The real DerivedData root, resolved from the same SWIFT_MK_DERIVED_DATA the
     // build uses, instead of the four guessed roots the shell script hardcoded.
@@ -134,8 +154,12 @@ public enum CachePaths {
     if inputs.xcodeCachePath == nil {
       build.append("\(derivedRoot)/CompilationCache.noindex")
     }
-    build.append(contentsOf: inputs.extraPaths)
 
-    return Resolved(dependency: dependency, build: build, compile: compile)
+    return Resolved(
+      dependency: dependency,
+      build: build,
+      compile: compile,
+      ccache: ccache,
+      extra: inputs.extraPaths)
   }
 }

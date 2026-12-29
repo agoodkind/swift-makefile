@@ -65,6 +65,23 @@ extension BaselineRunner {
     )
   }
 
+  static func complexityComponent(scope: String = "") -> Component {
+    Component(
+      label: "swiftlint-complexity",
+      baselineEnv: "SWIFTLINT_COMPLEXITY_BASELINE",
+      baselineDefault: ".swiftlint-complexity-baseline.jsonl",
+      scope: scope
+    )
+  }
+
+  /// Selects the baseline that the check for `rule` reads.
+  static func scopedComponent(scope: String, rule: String) -> Component {
+    if Lint.complexityRules().contains(rule) {
+      return complexityComponent(scope: scope)
+    }
+    return swiftlintComponent(scope: scope)
+  }
+
   private static func scopedFindings(_ findings: [Finding], scopePattern: String) -> [Finding] {
     guard let scope = Text.compile(scopePattern) else {
       return findings

@@ -33,10 +33,6 @@ public enum Shell {
 
   /// Number of launch attempts before a spawn failure is treated as terminal.
   private static let maxLaunchAttempts = 5
-  /// The live trace/span keys re-applied over a child's environment overrides so a
-  /// subprocess joins the run trace, driven from the one Correlation.environmentKeys
-  /// list the test suites also share.
-  private static let traceEnvironmentKeys = Correlation.environmentKeys
 
   /// Build and start a process, retrying a spurious launch failure with a fresh
   /// `Process` each attempt. An `NSTask` cannot be relaunched (a second `run()`
@@ -76,12 +72,6 @@ public enum Shell {
     var merged = ProcessInfo.processInfo.environment
     for (key, value) in overrides {
       merged[key] = value
-    }
-    for key in traceEnvironmentKeys {
-      let value = Env.get(key)
-      if !value.isEmpty {
-        merged[key] = value
-      }
     }
     return merged
   }
@@ -237,6 +227,9 @@ public enum Shell {
     environment: [String: String] = [:]
   ) -> Int32 {
     Output.debug("Shell.runForwardingOutput \(executable) \(arguments.joined(separator: " "))")
+    let activity = CompilerActivity(
+      executable: executable, arguments: arguments, environment: environment)
+    defer { activity?.finish() }
     var launchError: Error?
     let started = startWithRetry(
       {
@@ -260,11 +253,11 @@ public enum Shell {
     }
     let outDrain = ForwardingDrain(
       handle: outPipe.fileHandleForReading,
-      onChunk: { chunk in Output.forwardStandardOutput(chunk) },
+      onChunk: { chunk in Output.forwardStandardOutput(activity?.output(chunk) ?? chunk) },
       onCloseError: drainCloseErrorLog)
     let errDrain = ForwardingDrain(
       handle: errPipe.fileHandleForReading,
-      onChunk: { chunk in Output.forwardStandardError(chunk) },
+      onChunk: { chunk in Output.forwardStandardError(activity?.errors(chunk) ?? chunk) },
       onCloseError: drainCloseErrorLog)
     return waitForDirectProcess(process, drains: [outDrain, errDrain])
   }

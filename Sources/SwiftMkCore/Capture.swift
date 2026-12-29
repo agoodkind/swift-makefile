@@ -120,7 +120,7 @@ public enum Capture {
       if line.hasPrefix(diffHeaderPrefix) {
         var name =
           String(line.dropFirst(diffHeaderPrefixLength))
-          .split(separator: " ").first.map(String.init) ?? ""
+          .split(separator: "\t").first.map(String.init) ?? ""
         if name.hasPrefix("b/") { name = String(name.dropFirst(gitPathPrefixLength)) }
         currentFile = (name == "/dev/null") ? "" : name
         continue

@@ -161,7 +161,6 @@ enum SigningEnvironmentOverrideTests {
     "CODE_SIGN_IDENTITY", "DEVELOPMENT_TEAM", "TUIST_DEVELOPMENT_TEAM", "CODE_SIGN_STYLE",
     "CODE_SIGN_KEYCHAIN", "SWIFT_MK_SIGN_IDENTITY", "SWIFT_MK_SIGN_TEAM", "SWIFT_MK_SIGN_STYLE",
     "SWIFT_MK_SIGN_KEYCHAIN",
-    "SWIFT_MK_REQUIRE_SIGNING", "SWIFT_MK_VERIFY_XCCONFIG",
   ]
 
   @Test
@@ -220,63 +219,7 @@ enum SigningEnvironmentOverrideTests {
   static func resolvedTeamFallsBackToConfiguredXcconfig() throws {
     try withCleanSigningEnvironment {
       let xcconfig = try temporaryXcconfig("DEVELOPMENT_TEAM = FILETEAM\n")
-      #expect(SigningBuildConfig.resolvedTeam(localXcconfigPaths: [xcconfig]) == "FILETEAM")
-    }
-  }
-
-  @Test
-  static func signingPreflightIsInertWhenSigningIsNotRequired() {
-    withCleanSigningEnvironment {
-      #expect(SigningBuildConfig.signingPreflightResult().ok)
-    }
-  }
-
-  @Test
-  static func signingPreflightFailsWhenRequiredTeamIsMissing() {
-    withCleanSigningEnvironment {
-      let missingXcconfig = temporaryPath("missing-local.xcconfig")
-      setenv("SWIFT_MK_VERIFY_XCCONFIG", missingXcconfig, 1)
-
-      let result = SigningBuildConfig.signingPreflightResult()
-
-      #expect(!result.ok)
-      #expect(result.message.contains("swift-mk signing: missing DEVELOPMENT_TEAM"))
-      #expect(result.message.contains("Set DEVELOPMENT_TEAM"))
-      #expect(result.message.contains(missingXcconfig))
-      #expect(!result.message.contains("\u{2014}"))
-      #expect(!result.message.contains("\u{2013}"))
-    }
-  }
-
-  @Test
-  static func signingPreflightPassesWithTuistDevelopmentTeam() {
-    withCleanSigningEnvironment {
-      setenv("SWIFT_MK_VERIFY_XCCONFIG", temporaryPath("missing-local.xcconfig"), 1)
-      setenv("TUIST_DEVELOPMENT_TEAM", "TUISTTEAM", 1)
-
-      #expect(SigningBuildConfig.signingPreflightResult().ok)
-    }
-  }
-
-  @Test
-  static func signingPreflightPassesWithConfiguredXcconfigTeam() throws {
-    try withCleanSigningEnvironment {
-      let xcconfig = try temporaryXcconfig("DEVELOPMENT_TEAM = FILETEAM\n")
-      setenv("SWIFT_MK_VERIFY_XCCONFIG", xcconfig, 1)
-
-      #expect(SigningBuildConfig.signingPreflightResult().ok)
-    }
-  }
-
-  @Test
-  static func signingPreflightUsesDefaultLocalXcconfigPathWithRequireFlag() {
-    withCleanSigningEnvironment {
-      setenv("SWIFT_MK_REQUIRE_SIGNING", "1", 1)
-
-      let result = SigningBuildConfig.signingPreflightResult()
-
-      #expect(!result.ok)
-      #expect(result.message.contains("Config/local.xcconfig"))
+      #expect(SigningBuildConfig.resolvedInputs(localXcconfigPaths: [xcconfig]).team == "FILETEAM")
     }
   }
 

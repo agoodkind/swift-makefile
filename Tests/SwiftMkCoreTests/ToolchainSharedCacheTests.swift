@@ -126,6 +126,30 @@ enum ToolchainSharedCacheTests {
     }
   }
 
+  private final class TestBundle {}
+
+  @Test
+  static func testCommandForwardsXcodeFlagsAfterTheSeparator() throws {
+    let products = Bundle(for: TestBundle.self).bundleURL.deletingLastPathComponent()
+    let engine = products.appendingPathComponent("swift-mk").path
+    try withTemporaryDirectory { directory in
+      try FileManager.default.createSymbolicLink(
+        atPath: directory.appendingPathComponent("tuist").path, withDestinationPath: "/bin/echo")
+      let cache = "COMPILATION_CACHE_ENABLE_CACHING=YES"
+      let filter = "-only-testing:Suite/Case"
+      let result = Shell.run(
+        engine,
+        ["toolchain", "test", "--scheme", "Example", "APP_NAME=Example", "--", filter],
+        environment: ["PATH": directory.path + ":/usr/bin:/bin", "SWIFT_MK_XCODEBUILD_ARGS": cache])
+      try #require(result.status == 0, "exit \(result.status): \(result.combined)")
+      let arguments = result.stdout.split(whereSeparator: \.isWhitespace)
+      let forwarded = arguments.drop { $0 != "--" }.dropFirst()
+      #expect(forwarded.contains(Substring(filter)))
+      #expect(forwarded.contains("APP_NAME=Example"))
+      #expect(forwarded.filter { $0 == cache }.count == 1)
+    }
+  }
+
   @Test
   static func xcodebuildInjectsRemoteCASSettingsWhenServicePathExists() throws {
     try withTemporaryDirectory { directory in

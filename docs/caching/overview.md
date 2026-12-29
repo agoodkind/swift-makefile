@@ -1,39 +1,53 @@
-# Caching
+# Compilation caching
 
-The cache subsystem speeds builds across runs and across worktrees, and the engine owns it, so a consumer hand-rolls no caching. The goal is build speed and macOS CI cost, not a cheap skip.
+The compiler stores each result under a key that depends on its inputs. When the compiler finds a matching key and all the output files, it can reuse the result. This storage model is called a content-addressed store (CAS).
 
-## Engine-owned cache plan
+## Xcode and SwiftPM
 
-[`CachePlan`](../../Sources/SwiftMkCore/CachePlan.swift), [`CachePaths`](../../Sources/SwiftMkCore/CachePaths.swift), and [`CacheService`](../../Sources/SwiftMkCore/CacheService.swift) compute the cache plan, resolve the cache paths, and run the cache operations. [`BuildCache`](../../Sources/SwiftMkCore/BuildCache.swift) auto-detects ccache and compiles through it. The deleted `cache-plan.sh` does not return; the logic is Swift.
+The [build commands](../build/overview.md) enable the Xcode compilation cache by default on Xcode 26 and later. Xcode can map different checkout paths to a common prefix so two worktrees can reuse a result.
 
-## Three cache buckets
+SwiftPM uses explicit modules for compilation caching. The engine checks the compiler for support and checks the Swift version when the compiler omits the flag from its help text. Swift 6.3 and later support the flag. SwiftPM includes build paths in its keys, so moving a checkout can prevent reuse. GitHub-hosted runners normally use a consistent checkout path for a repository.
 
-[`CachePaths`](../../Sources/SwiftMkCore/CachePaths.swift) sorts the cacheable directories into three buckets, because they have different lifetimes and writers:
+Both compilers keep their stores outside DerivedData. Clearing DerivedData for dead code analysis preserves those results. The engine uses separate directories under `SWIFT_MK_CACHE_ROOT`, which defaults to `~/Library/Caches/swift-mk`.
 
-- The dependency bucket holds job-invariant downloads: SPM checkouts, the module cache, and mise installs. Every gate fetches the same ones, so one shared key is correct. Pool runners keep only SPM checkouts on the shared host mount, because package-support state and module caches are write-heavy.
-- The build bucket holds commit-keyed intermediates: the `.build` dirs and the DerivedData build database.
-- The compile bucket holds the compilation cache (CAS) stores. These are build products, not downloads, and only the compiling gates fill them, so they get their own bucket and their own keying.
+| Compiler | Directory setting | Example |
+| --- | --- | --- |
+| Xcode | `SWIFT_MK_XCODE_CACHE_PATH` | LMD builds its Metal shader library. |
+| SwiftPM | `SWIFT_MK_SWIFTPM_CACHE_PATH` | LMD builds its Swift products. |
 
-## Compile-cache stores live outside DerivedData
+For C and C++ builds, the engine selects `ccache` first and then `sccache` from the executable search path. The setting `SWIFT_MK_BUILD_CACHE` selects a specific tool or disables the wrapper with `off`. Xcode uses a separate compiler launcher. SwiftPM receives the wrapper in its compiler commands.
 
-The compilation cache stores sit under `~/Library/Caches/swift-mk`, outside DerivedData, so the dead-code coverage build's `rm -rf` of DerivedData cannot destroy them. The [build](../build/overview.md) chokepoints apply the compile-cache flags, and the cache plan and paths are in [caching](../caching.md).
+## Compiler statistics
 
-## The compile bucket rolls per writer
+The engine counts compiler hits and misses for each invocation. The hit rate excludes jobs that the build system skipped. Xcode can miss locally and still replay the result from the remote cache. Only the final replay decision counts. The wrapper prints its own cumulative statistics after the project command.
 
-GitHub `actions/cache` keeps only the first save under a key, and the compiling gates fill the compile cache by different amounts, so a single shared key would let whichever gate finishes first fix the contents. [`CachePlan`](../../Sources/SwiftMkCore/CachePlan.swift) keys the compile bucket as a rolling cache instead: the key carries the writing gate and a value unique to the run attempt, so every save lands under a fresh name and the pile accumulates across runs and re-runs. Restore-keys prefer the gate's own latest pile, then any sibling gate's pile for the same dependencies. Only a compiling gate (`verify`, `build`, `test`, `lint-deadcode`, `deadcode`, `swiftcheck-extra`, `release-build`) restores and saves the compile bucket; the sibling fallback is what lets the release build replay the pile Verify saved for the same dependencies. The key also carries the weekly epoch, so the rolling history is capped: the pile rolls forward within a week, and each new week starts a fresh family so old piles age out under GitHub's expiry rather than one entry per run accumulating against the cache quota. Locally there is no such constraint, because every worktree appends to one live content-addressed folder; the rolling key is how that same pile is carried across separate CI machines, which have no shared folder.
+| Setting | Effect |
+| --- | --- |
+| `SWIFT_MK_XCODE_CACHE_DIAGNOSTICS=true` | Print individual Xcode cache remarks. |
+| `SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS=true` | Print individual SwiftPM cache remarks. |
 
-## Cross-runner reuse
+## Remote cache
 
-The compile bucket is content-addressed and restored by architecture-stable keys, so a pile built on one runner replays on another, pool or hosted. The SwiftPM compile cache is on by default, the SwiftPM peer of the Xcode cache, enabled by the engine on any toolchain that supports the flag (Swift 6.3+) and routed through the [`SwiftPM`](../../Sources/SwiftMkCore/SwiftPM.swift) chokepoint; a consumer sets nothing and the engine owns it with no opt-out.
+On a Mac, the engine uses the Git origin to request a separate proxy socket for each repository. GitHub Actions supplies the repository and runner. The shared workflows use `CAS_AUTH_TOKEN` for cache requests and use the capacity credential when the cache secret is absent. Fork pull requests skip the proxy.
 
-## Pool cache contract
+The local proxy matches compiler keys to remote lookups and reports totals to the broker. Only the proxy receives individual keys from the engine. Overlapping builds on a socket can make the source of a hit ambiguous. Older proxies can serve compilation requests without accepting reports.
 
-Pool runners share the SPM checkout directory with `-clonedSourcePackagesDirPath`, and populated checkouts also receive `-disableAutomaticPackageResolution` so the build reads those checkouts without resolving new versions. The writable package-support cache moves to `-packageCachePath` under `SWIFT_MK_POOL_LOCAL_CACHE`, and `MODULE_CACHE_DIR` also moves under that VM-local root.
+A compiler hit alone does not identify the source. The broker counts action lookups and output downloads separately. A remote lookup can succeed even when the compiler has to rebuild a missing output.
 
-The bootstrap SwiftPM build can share repository downloads with `--cache-path`, but it passes `--manifest-cache none` so SwiftPM does not open its shared manifest-cache database on the pool mount.
+## GitHub Actions caches
 
-## The default branch warms the cache for pull requests
+The [cache plan](../../Sources/SwiftMkCore/CachePlan.swift) separates files by how often they change and which jobs write them.
 
-GitHub scopes each cache to the branch that wrote it. A build on a pull request restores caches from its own branch, from its base branch, and from the repository default branch, and nothing from an unrelated branch. A pull request that targets the default branch therefore restores a warm compile cache only when the default branch already holds one.
+| Cache | Contents | Reuse |
+| --- | --- | --- |
+| Dependencies | Package checkouts, module caches, compiler wrappers' caches and mise tools | Jobs with matching dependencies can share these files. |
+| Build | SwiftPM intermediates and the DerivedData build database | The key includes the build configuration and commit. |
+| Compilation | Xcode and SwiftPM stores | Each compiling job saves a separate entry for its run attempt. |
 
-The default branch holds a compile cache after a build runs on it. A consumer that builds on the default branch gives every later pull request a warm pile to restore. A consumer whose CI runs only on pull requests never fills the default branch, so each first pull-request build compiles cold. The consumer trigger for this is in [ci](../ci/overview.md).
+GitHub accepts only the first save for a cache key. Each compiling job restores its latest entry first, then tries entries from other jobs with matching dependencies. A weekly key limits the restore history. GitHub allows a pull request to restore entries from its branch, its base branch and the default branch. Builds on the default branch can therefore provide initial results for new pull requests.
+
+When the hosted runner connects to the remote store, it skips the build and compilation archives. It still restores dependencies.
+
+## Self-hosted runners
+
+The pool shares a checkout directory for immutable package sources. When the directory contains checkouts, Xcode skips automatic package resolution. The writable package support and module caches use local storage on each virtual machine. Each runner slot has a separate Tuist dependency cache so concurrent jobs cannot overwrite each other's downloads.

@@ -7,106 +7,65 @@
 //
 
 import Foundation
-import SwiftMkRenderCore
 
 // MARK: - LintResources
 
 public enum LintResources {
   struct Resource {
-    let resourceName: String
-    let resourceExtension: String
+    let name: String
+    let bytes: [UInt8]
     let destinationComponents: [String]
     let interpolatesGitIdentity: Bool
   }
 
   static let resources: [Resource] = [
     Resource(
-      resourceName: "swiftlint",
-      resourceExtension: "yml",
+      name: "swiftlint.yml",
+      bytes: PackageResources.swiftlint_yml,
       destinationComponents: [".make", "swiftlint.yml"],
       interpolatesGitIdentity: true),
     Resource(
-      resourceName: "swift-format",
-      resourceExtension: "json",
+      name: "swift-format.json",
+      bytes: PackageResources.swift_format_json,
       destinationComponents: [".make", "swift-format.json"],
       interpolatesGitIdentity: false),
     Resource(
-      resourceName: "periphery",
-      resourceExtension: "yml",
+      name: "periphery.yml",
+      bytes: PackageResources.periphery_yml,
       destinationComponents: [".make", "periphery.yml"],
       interpolatesGitIdentity: false),
     Resource(
-      resourceName: "osv-scanner",
-      resourceExtension: "toml",
+      name: "osv-scanner.toml",
+      bytes: PackageResources.osv_scanner_toml,
       destinationComponents: [".make", "osv-scanner.toml"],
       interpolatesGitIdentity: false),
     Resource(
-      resourceName: "mise",
-      resourceExtension: "toml",
+      name: "mise.toml",
+      bytes: PackageResources.mise_toml,
       destinationComponents: [".config", "mise", "conf.d", "swift-mk.toml"],
       interpolatesGitIdentity: false),
   ]
 
-  // MARK: Bundled bytes
+  // MARK: Embedded bytes
 
-  private final class BundleFinder {}
+  private static let assets: [String: [UInt8]] = [
+    "pre-commit.sh": PackageResources.pre_commit_sh,
+    "help.txt": PackageResources.help_txt,
+    "swift.mk": PackageResources.swift_mk,
+    "makecontract-stop.mk": PackageResources.makecontract_stop_mk,
+    "bootstrap.mk": PackageResources.bootstrap_mk,
+    "scaffold/Makefile.tmpl": PackageResources.Makefile_tmpl,
+    "scaffold/agents.md": PackageResources.agents_md,
+    "scaffold/gitignore.tmpl": PackageResources.gitignore_tmpl,
+    "scaffold/local.xcconfig.example": PackageResources.local_xcconfig_example,
+    "scaffold/ci.yml": PackageResources.ci_yml,
+    "scaffold/release.yml": PackageResources.release_yml,
+  ]
 
-  private static let bundleName = "swift-makefile_SwiftMkCore.bundle"
-
-  /// The lookup returns nil when the resource bundle is missing.
-  private static let resourceBundle: Bundle? = {
-    let finderBundle = Bundle(for: BundleFinder.self)
-    let candidateDirectories: [URL?] = [
-      Bundle.main.resourceURL,
-      finderBundle.resourceURL,
-      Bundle.main.bundleURL,
-      finderBundle.bundleURL.deletingLastPathComponent(),
-      Bundle.main.executableURL?.deletingLastPathComponent(),
-    ]
-    for directory in candidateDirectories {
-      guard let candidate = directory?.appendingPathComponent(bundleName) else {
-        continue
-      }
-      if let bundle = Bundle(url: candidate) {
-        return bundle
-      }
-    }
-    return nil
-  }()
-
-  public static func bundledData(resourceName: String, resourceExtension: String) -> Data? {
-    guard let bundle = resourceBundle else {
-      Output.error(missingBundleMessage())
-      return nil
-    }
-    guard
-      let url = bundle.url(
-        forResource: resourceName, withExtension: resourceExtension)
-    else {
-      Output.error(
-        "lint-resources: \(resourceName).\(resourceExtension) is missing from "
-          + "\(bundle.bundlePath)")
-      return nil
-    }
-    do {
-      return try Data(contentsOf: url)
-    } catch {
-      Output.error(
-        "lint-resources: could not read bundled \(resourceName).\(resourceExtension): \(error)")
-      return nil
-    }
-  }
-
-  static func missingBundleMessage(
-    executableURL: URL? = Bundle.main.executableURL
-  ) -> String {
-    guard let directory = executableURL?.deletingLastPathComponent().path else {
-      return "lint-resources: missing folder \(bundleName), which stores the swift-mk "
-        + "lint configs. Rebuild swift-mk."
-    }
-    return "lint-resources: missing folder \(directory)/\(bundleName), which stores the "
-      + "swift-mk lint configs. Delete \(directory)/swift-mk.key and run make again to "
-      + "rebuild it."
+  /// Returns the contents of a file that the compiler embedded in the binary.
+  public static func embedded(_ name: String) -> Data? {
+    if let asset = assets[name] { return Data(asset) }
+    return resources.first { $0.name == name }.map { Data($0.bytes) }
   }
 
   public static func interpolatedSwiftlintYAML(
@@ -116,20 +75,21 @@ public enum LintResources {
     guard let templateText = String(data: template, encoding: .utf8) else {
       throw InterpolationError.utf8EncodingFailed
     }
-    let rendered = try TemplateRenderer.render(
-      templateText: templateText, values: identity.regexEscapedHeaderValues)
-    guard let data = rendered.data(using: .utf8) else {
-      throw InterpolationError.utf8EncodingFailed
+    let patterns = identity.regexEscapedHeaderValues
+    let yaml = try templateText.replacing(/\[\[([A-Z0-9_]+)\]\]/) { match in
+      let key = String(match.1)
+      guard let pattern = patterns[key] else { throw InterpolationError.unknownField(key) }
+      return pattern
     }
-    return data
+    return Data(yaml.utf8)
   }
 
   // MARK: Materialize
 
-  /// ensure writes bundled configuration files that are missing or differ.
+  /// ensure writes embedded configuration files that are missing or differ.
   /// SwiftLint requires Git identity outside GitHub Actions. GitHub Actions
-  /// disables file_header instead. The function returns false if a resource
-  /// cannot be read, rendered, or written.
+  /// disables file_header instead. The function returns false if it cannot
+  /// render or write a file.
   @discardableResult
   public static func ensure(
     context: PathContext = .current(),
@@ -137,25 +97,14 @@ public enum LintResources {
     githubActions: String = Env.get("GITHUB_ACTIONS"),
     githubRunId: String = Env.get("GITHUB_RUN_ID")
   ) -> Bool {
-    guard resourceBundle != nil else {
-      Output.error(missingBundleMessage())
-      return false
-    }
     let root = URL(fileURLWithPath: context.cwd, isDirectory: true)
     var allPresent = true
     for resource in resources {
-      guard
-        let bundled = bundledData(
-          resourceName: resource.resourceName,
-          resourceExtension: resource.resourceExtension)
-      else {
-        allPresent = false
-        continue
-      }
+      let embedded = Data(resource.bytes)
       let data: Data
       if resource.interpolatesGitIdentity {
         switch bytesForSwiftlintYAML(
-          bundled: bundled,
+          embedded: embedded,
           context: context,
           gitEnvironment: gitEnvironment,
           githubActions: githubActions,
@@ -168,7 +117,7 @@ public enum LintResources {
           continue
         }
       } else {
-        data = bundled
+        data = embedded
       }
       let destination = destinationURL(for: resource, root: root, context: context)
       if !writeIfChanged(data, to: destination) {
@@ -233,6 +182,7 @@ public enum LintResources {
 
   public enum InterpolationError: Error {
     case disabledRulesSectionMissing
+    case unknownField(String)
     case utf8EncodingFailed
   }
 
@@ -249,7 +199,7 @@ public enum LintResources {
   }
 
   private static func bytesForSwiftlintYAML(
-    bundled: Data,
+    embedded: Data,
     context: PathContext,
     gitEnvironment: [String: String],
     githubActions: String,
@@ -257,7 +207,7 @@ public enum LintResources {
   ) -> Result<Data, Error> {
     if Build.isGitHubActionsCI(githubActions: githubActions, githubRunId: githubRunId) {
       do {
-        let disabled = try swiftlintYAMLDisablingFileHeader(bundled)
+        let disabled = try swiftlintYAMLDisablingFileHeader(embedded)
         Output.info("lint-resources: disabled SwiftLint file_header in GitHub Actions")
         return .success(disabled)
       } catch {
@@ -272,7 +222,7 @@ public enum LintResources {
     case .success(let identity):
       do {
         let interpolated = try interpolatedSwiftlintYAML(
-          template: bundled, identity: identity)
+          template: embedded, identity: identity)
         Output.info("lint-resources: interpolated SwiftLint file_header from git identity")
         return .success(interpolated)
       } catch {

@@ -29,7 +29,7 @@ enum NoLibSwiftPMImportTests {
 
   @Test
   static func swiftMkCoreImportsNoLibSwiftPMModule() throws {
-    let root = try engineRepoRoot()
+    let root = BootstrapHelperRunner.repositoryRoot()
     let offenders = try bannedImports(inDirectory: root + "/Sources/SwiftMkCore")
     #expect(
       offenders.isEmpty,
@@ -56,22 +56,6 @@ enum NoLibSwiftPMImportTests {
 
   enum RepoError: Error {
     case directoryUnreadable(String)
-    case rootNotFound
-  }
-
-  /// Walk up from this test file to the directory holding `swift.mk`, the engine repo
-  /// root in any checkout or worktree.
-  static func engineRepoRoot() throws -> String {
-    var directory = (#filePath as NSString).deletingLastPathComponent
-    while directory != "/" {
-      if FileManager.default.fileExists(
-        atPath: (directory as NSString).appendingPathComponent("swift.mk"))
-      {
-        return directory
-      }
-      directory = (directory as NSString).deletingLastPathComponent
-    }
-    throw RepoError.rootNotFound
   }
 
   /// The `path: import-line` pairs under `directory` that import a banned module.

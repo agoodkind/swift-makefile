@@ -135,7 +135,9 @@ enum DeadcodeCoverageCompleteness {
   /// unscanned without resolving each one.
   static func packageCoveredFiles(context: PathContext, owned: Set<String>) -> Set<String> {
     var covered: Set<String> = []
-    if let json = SwiftPM.describePackageJSON() {
+    if FileManager.default.fileExists(atPath: context.pwd + "Package.swift"),
+      let json = SwiftPM.describePackageJSON()
+    {
       covered.formUnion(packageSourceFiles(json: json))
     }
     let nestedRoots = nestedPackageRoots(context: context)
@@ -223,13 +225,11 @@ enum DeadcodeCoverageCompleteness {
     return false
   }
 
-  /// The failure message: the count, the first several uncovered paths relative to the
-  /// working directory, the full list in a trace-scoped log, and the remediation.
+  /// Show the first few uncovered paths and save the complete list in a log file.
   static func incompleteMessage(missing: [String], context: PathContext) -> String {
     let logPath = BuildFailureLog.write(
       output: missing.joined(separator: "\n"),
       logDirectory: Logging.logDirectory,
-      traceID: Logging.correlation.traceID,
       name: "deadcode-coverage-incomplete")
     let shown = missing.prefix(inlineLimit).map { relative($0, in: context) }
     var lines = shown.map { "  " + $0 }

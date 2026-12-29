@@ -83,3 +83,43 @@ func verifyGateOwnsTheCompileCache() {
   // save an empty pile over a full one.
   #expect(!CacheService.isCompileWriterGate(""))
 }
+
+@Test
+func resolveCacheWriteWritesOnlyOnDefaultBranchUnlessOverridden() {
+  #expect(
+    CacheService.resolveCacheWrite(
+      explicit: "", ref: "refs/heads/main", defaultBranch: "main"))
+  #expect(
+    !CacheService.resolveCacheWrite(
+      explicit: "", ref: "refs/pull/42/merge", defaultBranch: "main"))
+  #expect(
+    CacheService.resolveCacheWrite(
+      explicit: "true", ref: "refs/heads/agoodkind/safari-app", defaultBranch: "master"))
+  #expect(
+    !CacheService.resolveCacheWrite(
+      explicit: "false", ref: "refs/heads/main", defaultBranch: "main"))
+}
+
+@Test
+func portablePathsRewritesOnlyHomePrefixedPaths() {
+  let resolved = CachePaths.Resolved(
+    dependency: [
+      "/Users/admin/Library/Caches/org.swift.swiftpm",
+      "/Volumes/My Shared Files/cache",
+    ],
+    build: [".build", "/Users/admin2/Library/Caches/swift-mk"],
+    compile: ["/Users/admin"],
+    ccache: ["/Users/admin/Library/Caches/ccache"],
+    extra: ["~/.cache/custom", "/tmp/scratch"])
+  let portable = CacheService.portablePaths(resolved, home: "/Users/admin/")
+
+  #expect(
+    portable.dependency == [
+      "~/Library/Caches/org.swift.swiftpm",
+      "/Volumes/My Shared Files/cache",
+    ])
+  #expect(portable.build == [".build", "/Users/admin2/Library/Caches/swift-mk"])
+  #expect(portable.compile == ["~"])
+  #expect(portable.ccache == ["~/Library/Caches/ccache"])
+  #expect(portable.extra == ["~/.cache/custom", "/tmp/scratch"])
+}

@@ -44,6 +44,18 @@ enum PeripheryPackageScanArgsTests {
   }
 
   @Test
+  static func quotesCachePathsForPeripheryShell() {
+    withEnv(
+      peripheryArgs: "scan --strict",
+      compileCacheEnabled: "YES",
+      cachePath: "/Volumes/External Storage/Swift Cache"
+    ) {
+      let args = Lint.peripheryPackageScanArguments()
+      #expect(args.contains("'/Volumes/External Storage/Swift Cache'"))
+    }
+  }
+
+  @Test
   static func staysPlainWhenCompileCacheDisabled() {
     withEnv(
       peripheryArgs: "scan --config .make/periphery.yml --strict",

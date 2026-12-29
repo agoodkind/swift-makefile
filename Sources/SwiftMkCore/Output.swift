@@ -74,9 +74,7 @@ public enum Output {
     diagnose(message, at: .warning)
   }
 
-  /// Errors always surface on standard error regardless of the log level, so a
-  /// failed boundary or cleanup step is never silently swallowed. The record
-  /// also lands in the per-concern JSONL under the run's trace.
+  /// Write errors to both standard error and the log regardless of the configured level.
   public static func error(_ message: String) {
     Logging.record(message, level: "error")
     emit(message + "\n", to: .standardError)
@@ -138,9 +136,7 @@ public enum Output {
   }
 
   private static func diagnose(_ message: String, at level: Level) {
-    // Info and above land in the per-concern JSONL on every run, carrying the
-    // run's trace, so the file holds the full record even when the stderr
-    // threshold keeps the stream quiet. Debug stays out of the file as noise.
+    // The log records all messages above debug regardless of the standard error threshold.
     if level != .debug {
       Logging.record(message, level: levelName(level))
     }
@@ -171,8 +167,6 @@ public enum Output {
   }
 
   private static func emit(_ text: String, to stream: Stream) {
-    // Resolve the run's trace before writing command output.
-    Logging.ensureStarted()
     let data = Data(text.utf8)
     if appendCaptured(data) {
       return
@@ -181,7 +175,6 @@ public enum Output {
   }
 
   private static func forward(_ data: Data, to stream: Stream) {
-    Logging.ensureStarted()
     _ = appendCaptured(data)
     handle(for: stream).write(data)
   }

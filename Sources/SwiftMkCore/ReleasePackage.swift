@@ -21,10 +21,6 @@ public struct ReleasePackagePlan: Equatable, Sendable {
   public let assetName: String
   public let identifier: String
   public let volumeName: String
-  /// When this is true, the dmg includes every `*.bundle` folder next to the binary.
-  /// `swift-mk` loads its lint config files from a SwiftPM resource bundle next to
-  /// the running executable.
-  public let includesResourceBundles: Bool
 
   public var stageDir: String {
     (distDir as NSString).appendingPathComponent(".stage-\(builtProductName)")
@@ -41,7 +37,6 @@ public enum ReleasePackageError: Error, Equatable, CustomStringConvertible {
   case binPathUnresolved(String)
   case builtBinaryMissing(String)
   case commandFailed(String, Int32)
-  case resourceBundlesMissing(String)
   case signingIdentityUnavailable(String)
   case unsafeTag(String)
   case versionStampFailed(String, String)
@@ -54,8 +49,6 @@ public enum ReleasePackageError: Error, Equatable, CustomStringConvertible {
       return "built binary not found at \(path)"
     case let .commandFailed(command, status):
       return "\(command) failed with status \(status)"
-    case .resourceBundlesMissing(let binDir):
-      return "build did not write a resource bundle in \(binDir)"
     case .signingIdentityUnavailable(let reason):
       return "signing identity unavailable: \(reason)"
     case .unsafeTag(let tag):
@@ -105,26 +98,22 @@ public enum ReleasePackage {
         stagedBinaryName: product.productName,
         assetName: product.assetName,
         identifier: "io.goodkind.\(product.productName)",
-        volumeName: product.productName,
-        includesResourceBundles: product.includesResourceBundles)
+        volumeName: product.productName)
     }
   }
 
   private struct ReleaseProduct {
     let productName: String
     let assetName: String
-    let includesResourceBundles: Bool
   }
 
   private static let releaseProducts = [
     ReleaseProduct(
       productName: "swift-mk-maint",
-      assetName: "swift-mk-maint_darwin_arm64.dmg",
-      includesResourceBundles: false),
+      assetName: "swift-mk-maint_darwin_arm64.dmg"),
     ReleaseProduct(
       productName: "swift-mk",
-      assetName: "swift-mk-engine_darwin_arm64.dmg",
-      includesResourceBundles: true),
+      assetName: "swift-mk-engine_darwin_arm64.dmg"),
   ]
 
   public static func run(
@@ -267,27 +256,6 @@ public enum ReleasePackage {
       withIntermediateDirectories: true)
     let stagedBinary = (plan.stageDir as NSString).appendingPathComponent(plan.stagedBinaryName)
     try FileManager.default.copyItem(atPath: built, toPath: stagedBinary)
-    if plan.includesResourceBundles {
-      try stageResourceBundles(binDir: (built as NSString).deletingLastPathComponent, plan: plan)
-    }
-  }
-
-  /// stageResourceBundles() copies every `*.bundle` folder from the SwiftPM build
-  /// output folder into the stage folder. If the build output folder does not
-  /// contain a `*.bundle` folder, it throws
-  /// ReleasePackageError.resourceBundlesMissing.
-  private static func stageResourceBundles(binDir: String, plan: ReleasePackagePlan) throws {
-    let entries = try FileManager.default.contentsOfDirectory(atPath: binDir)
-    let bundleNames = entries.filter { $0.hasSuffix(".bundle") }.sorted()
-    guard !bundleNames.isEmpty else {
-      throw ReleasePackageError.resourceBundlesMissing(binDir)
-    }
-    for bundleName in bundleNames {
-      let source = (binDir as NSString).appendingPathComponent(bundleName)
-      let destination = (plan.stageDir as NSString).appendingPathComponent(bundleName)
-      Output.debug("release-build: staging \(source) into \(plan.stageDir)")
-      try FileManager.default.copyItem(atPath: source, toPath: destination)
-    }
   }
 
   private static func createDmg(_ plan: ReleasePackagePlan) throws {

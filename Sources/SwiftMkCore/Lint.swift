@@ -108,9 +108,10 @@ public enum Lint {
       Env.get("SWIFTLINT_DEFAULT_EXCLUDE_PATHS"), Env.get("SWIFTLINT_EXCLUDE_PATHS"))
   }
 
+  /// Returns false when SwiftLint could not check the files.
   static func captureSwiftlint(
     rawPath: String, findingsPath: String, onlyRules: [String], context: PathContext
-  ) {
+  ) -> Bool {
     Output.debug("swiftlint: capturing findings (only: \(onlyRules.joined(separator: ",")))")
     guard LintResources.ensure(context: context) else {
       Output.log("swiftlint: FAILED")
@@ -119,18 +120,16 @@ public enum Lint {
         "swiftlint: swift-mk could not write the SwiftLint configuration.\n", to: rawPath)
       Capture.write("", to: findingsPath)
       GateStatus.last = 1
-      return
+      return false
+    }
+    guard let files = LintFileList.selected(context: context) else {
+      return false
     }
     let flags = Env.words(
       Env.get("SWIFTLINT_FLAGS", "--config .make/swiftlint.yml --reporter xcode"))
-    let invocation = SwiftlintCapture.invocation(onlyRules: onlyRules, flags: flags)
-    let result = Shell.run(
-      invocation.executable,
-      invocation.arguments,
-      environment: invocation.environment
-    )
-    GateStatus.last = result.status
-    Capture.write(result.combined, to: rawPath)
+    let results = SwiftlintCapture.run(
+      SwiftlintCapture.invocations(onlyRules: onlyRules, flags: flags, files: files),
+      rawPath: rawPath)
     Capture.extractFindings(
       rawPath: rawPath,
       findingsPath: findingsPath,
@@ -138,6 +137,13 @@ public enum Lint {
       context: context
     )
     applyLineRanges(findingsPath)
+    guard let pattern = Text.compile(Capture.findingPattern) else {
+      return false
+    }
+    return results.allSatisfy { result in
+      result.status == 0
+        || result.combined.components(separatedBy: "\n").contains { $0.contains(pattern) }
+    }
   }
 
   static func captureSwiftlintStructured(
@@ -150,6 +156,10 @@ public enum Lint {
 
   @discardableResult
   public static func runSwiftlint(context: PathContext) -> Bool {
+    checkSwiftlint(context: context, scan: SwiftlintScan(context: context))
+  }
+
+  static func checkSwiftlint(context: PathContext, scan: SwiftlintScan) -> Bool {
     Capture.ensureMakeDir()
     guard LintResources.ensure(context: context) else {
       Output.log("swiftlint: FAILED")
@@ -159,32 +169,22 @@ public enum Lint {
       return false
     }
     Output.debug("swiftlint: running gate")
-    let raw = ".make/swiftlint.raw.out"
-    let findings = captureSwiftlintStructured(rawPath: raw, onlyRules: [], context: context)
-    let status = GateStatus.last
-    if !StructuredGate.run(
+    return StructuredGate.run(
       gateName: "swiftlint",
-      findings: findings,
+      findings: scan.style,
       baselinePath: Env.get("SWIFTLINT_BASELINE", ".swiftlint-baseline.jsonl"),
       remediation: remediation
-    ) {
-      return false
-    }
-    if status != 0, findings.isEmpty {
-      Output.log("swiftlint: FAILED")
-      Output.log("  Exit status: \(status)\n")
-      Output.log("Output:")
-      Output.log(Text.readLines(raw).joined(separator: "\n"))
-      Baseline.recordFailedGate("swiftlint")
-      return false
-    }
-    return true
+    )
   }
 
   // MARK: complexity
 
   @discardableResult
   public static func runComplexity(context: PathContext) -> Bool {
+    checkComplexity(context: context, scan: SwiftlintScan(context: context))
+  }
+
+  static func checkComplexity(context: PathContext, scan: SwiftlintScan) -> Bool {
     Capture.ensureMakeDir()
     Output.debug("lint-complexity: running gate")
     guard LintResources.ensure(context: context) else {
@@ -194,15 +194,9 @@ public enum Lint {
       Baseline.recordFailedGate("lint-complexity")
       return false
     }
-    let raw = ".make/lint-complexity.raw.out"
-    let findings = captureSwiftlintStructured(
-      rawPath: raw,
-      onlyRules: complexityRules(),
-      context: context
-    )
     return StructuredGate.run(
       gateName: "lint-complexity",
-      findings: findings,
+      findings: scan.complexity,
       baselinePath: Env.get(
         "SWIFTLINT_COMPLEXITY_BASELINE", ".swiftlint-complexity-baseline.jsonl"),
       remediation: remediation
@@ -236,15 +230,22 @@ public enum Lint {
       Capture.write("", to: findingsPath)
       return nil
     }
-    Output.log(DeadcodeScan.packageScanLabel)
-    let args = peripheryPackageScanArguments()
-    // periphery builds the package and must share BuildLock with other builds.
-    let result = BuildLock.withLock {
-      Shell.runForwardingAndCapturing(
-        periphery, args, environment: lintEnvironment())
+    if FileManager.default.fileExists(atPath: "Package.swift")
+      || !DeadcodeScan.xcodeScanEnabled(Env.get("SWIFT_MK_XCODE_BUILD"))
+    {
+      Output.log(DeadcodeScan.packageScanLabel)
+      let args = peripheryPackageScanArguments()
+      // periphery builds the package and must share BuildLock with other builds.
+      let result = BuildLock.withLock {
+        Shell.runForwardingAndCapturing(
+          periphery, args, environment: lintEnvironment())
+      }
+      GateStatus.last = result.status
+      Capture.write(DeadcodeScan.packageScanLabel + "\n" + result.combined, to: rawPath)
+    } else {
+      GateStatus.last = 0
+      Capture.write("", to: rawPath)
     }
-    GateStatus.last = result.status
-    Capture.write(DeadcodeScan.packageScanLabel + "\n" + result.combined, to: rawPath)
     let indexStore = DeadcodeScan.appendXcodeFindings(rawPath: rawPath)
     Capture.extractFindings(
       rawPath: rawPath,
@@ -261,7 +262,13 @@ public enum Lint {
   static func peripheryPackageScanArguments() -> [String] {
     var args = Env.words(
       Env.get("PERIPHERY_ARGS", "scan --config .make/periphery.yml --strict"))
-    var compileFlags = SwiftPM.compileCacheArguments()
+    // Periphery joins these arguments into a Bash command before it runs SwiftPM.
+    var compileFlags = SwiftPM.compileCacheArguments(buildSystem: "native").map { argument in
+      if argument.contains(where: \.isWhitespace) || argument.contains("'") {
+        return Build.shellQuoted(argument)
+      }
+      return argument
+    }
     guard !compileFlags.isEmpty else {
       return args
     }
@@ -286,12 +293,11 @@ public enum Lint {
     Text.readLines(findingsPath)
       .compactMap(parsePeripheryFinding)
       .map { normalizeFinding($0, context: context) }
+      .filter { !LintFileList.isTest($0.file) }
   }
 
   @discardableResult
   public static func runDeadcode(context: PathContext) -> Bool {
-    // The guarded toolchain requires GateProof for the Xcode coverage build.
-    GateProof.mark(context: context)
     Capture.ensureMakeDir()
     Output.debug("lint-deadcode: running gate")
     let raw = ".make/periphery.raw.out"
@@ -313,7 +319,8 @@ public enum Lint {
       Baseline.recordFailedGate("lint-deadcode")
       return false
     }
-    let parsedFindings = parseDeadcodeFindings(findingsPath: findings, context: context)
+    let parsedFindings = LintFileList.dropGenerated(
+      parseDeadcodeFindings(findingsPath: findings, context: context))
     return StructuredGate.run(
       gateName: "lint-deadcode",
       findings: parsedFindings,

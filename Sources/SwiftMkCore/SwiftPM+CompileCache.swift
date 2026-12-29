@@ -54,8 +54,6 @@ extension SwiftPM {
     else {
       return []
     }
-    let diagnosticsEnabled = isTruthy(
-      Env.get("SWIFT_MK_SWIFTPM_CACHE_DIAGNOSTICS", in: environment))
     let remoteCAS = remoteCASConfig(
       buildSystem: buildSystem,
       environment: environment,
@@ -79,16 +77,13 @@ extension SwiftPM {
         "-Xswiftc", "-scanner-prefix-map-toolchain", "-Xswiftc", "/^toolchain",
       ])
     #endif
-    if diagnosticsEnabled {
-      flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
-    }
+    flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
     if Env.get("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", in: environment) == "YES" {
       flags.append(
         contentsOf: cxxCompileCacheArguments(
           casPath: path,
           packagePath: packagePath,
           environment: environment,
-          diagnosticsEnabled: diagnosticsEnabled,
           remoteCAS: remoteCAS))
     }
     return flags
@@ -98,7 +93,6 @@ extension SwiftPM {
     casPath: String,
     packagePath: String?,
     environment: [String: String],
-    diagnosticsEnabled: Bool,
     remoteCAS: RemoteCASConfig?
   ) -> [String] {
     var flags: [String] = ["-Xcxx", "-fdepscan=inline"]
@@ -124,9 +118,7 @@ extension SwiftPM {
         "-Xcxx", "-Xclang", "-Xcxx", "remote-service-path=\(remoteCAS.servicePath)",
       ])
     }
-    if diagnosticsEnabled {
-      flags.append(contentsOf: ["-Xcxx", "-Rcompile-job-cache"])
-    }
+    flags.append(contentsOf: ["-Xcxx", "-Rcompile-job-cache"])
     return flags
   }
 
@@ -175,7 +167,8 @@ extension SwiftPM {
     else {
       return nil
     }
-    return RemoteCASConfig(pluginPath: pluginPath, servicePath: servicePath)
+    let socket = CompilerActivity.scopedSocket(servicePath, environment: environment)
+    return RemoteCASConfig(pluginPath: pluginPath, servicePath: socket)
   }
 
   static func resolvedCASPluginPath(

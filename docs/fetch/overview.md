@@ -1,63 +1,33 @@
-# Consumer fetch
+# How a project installs the Swift engine
 
-A consumer does not clone the engine. It commits a bootstrap stub, includes it from its Makefile, and provisions one engine snapshot into `.make`. The snapshot carries the whole engine tree, shared configs, helper scripts, and selected modules. Outside release mode, [`swift-mk-build.sh`](../../scripts/swift-mk-build.sh) builds the binary from that tree, resolving the package path to `.make` when no `SWIFT_MK_DEV_DIR` override points at a full checkout.
+The project commits [bootstrap.mk](../../bootstrap.mk). When Make reads that file, it prepares a local installer and asks it to select a working `swift-mk`. The binary writes the [shared Make rules](../../Sources/SwiftMkCore/Resources/swift.mk) and lint settings from its embedded resources. A consumer build does not download the engine's source tree.
 
-## Bootstrap and provisioning
+## How the installer selects a binary
 
-The bootstrap stub obtains the provisioning helper and runs it. A helper already on disk is left alone. `SWIFT_MK_DEV_DIR` wins when it supplies the helper from a local checkout. Only a missing helper downloads the `SWIFT_MK_API_REF` tarball from the same codeload host and repository the snapshot uses elsewhere. That download does not use the raw `main` URL, so a ref-pinned consumer does not pin its helper to `main` forever. A cold offline start fails.
+The [installer](../../scripts/swift-mk-bootstrap.sh) uses the following order. A custom binary path means a path other than the managed executable in the project.
 
-The helper provisions the whole `.make` snapshot, including `swift.mk`, shared lint and audit configs, and every selected module. It owns validation, reuse, and failure from that point on, so a policy change there reaches every consumer on its next parse with no consumer-repo change.
+| Condition | Behavior |
+| --- | --- |
+| `_SWIFT_MK_PROVISIONED=1` | Make requires the local installer to exist and contain data. The installer checks that the selected binary starts. Neither step contacts the network. |
+| `SWIFT_MK_BIN` selects a custom path | The installer runs the selected executable's version command. A missing or broken executable stops the build. |
+| `SWIFT_MK_DEV_DIR` selects an engine checkout | Make copies the installer from that checkout. SwiftPM builds the engine from the checkout for local development. |
+| Ordinary consumer build | The installer reuses a working release for up to one hour. It then checks the [latest release](https://github.com/agoodkind/swift-makefile/releases/latest) and reuses the managed executable when its release tag matches and it starts successfully. |
 
-After the helper succeeds in fetched mode, the later include does not provision again. In dev-dir mode the helper returns immediately without provisioning, because the checkout is the source of truth. The bootstrap copies `swift.mk` from the checkout directly, and modules and shared configs still copy from the checkout through the fetch-path fallback.
+Outside offline mode, Make downloads the installer when the project lacks a usable copy and the developer has not selected a local checkout. An explicit executable path alone does not provide the installer. Offline mode covers engine setup only. Project commands can still require network access.
 
-Make assignments for helper-read variables are forwarded into the helper explicitly, because Make does not export Makefile assignments to `$(shell)` children. A value set on the make command line or in the consumer Makefile before the include reaches the bootstrap but not the helper unless it is forwarded.
+## What the installer verifies
 
-A standalone `make help` is the exception: once the bootstrap has provisioned enough for `swift.mk` to parse, the top-of-file `help::` target prints immediately and skips the wider fetch, module load, and toolchain probes. Every other invocation continues through the normal fetch path.
+The installer serializes concurrent installs in one project directory. It compares the downloaded asset's SHA-256 digest with the release checksum before extracting the executable.
 
-The engine declares `help` as a double-colon target so a consumer Makefile can append recipes after `include bootstrap.mk`. Content after the include still parses on `make help`, and the fast path remains when `MAKECMDGOALS` is exactly `help`. A consumer may print project lines or delegate to a project tool:
+- On Apple silicon, the installer checks the notarization ticket on the disk image, mounts it read-only and verifies the executable's signature and signing team.
+- On x86-64 Linux, it extracts the engine executable from the release archive.
 
-```makefile
-help::
-	@printf '  %-40s %s\n' 'my-target' 'one-line description'
-```
+On macOS the installer links the index store library beside the managed executable. It uses `DEVELOPER_DIR` when set. Otherwise it uses the active developer directory that `xcode-select` reports. This lets the signed binary start with Xcode in a different location from the release runner.
 
-Mixing a single-colon consumer `help:` with the engine `help::` is a Make error.
+The installer runs the staged binary's version command before replacing the managed executable. A failed checksum, signature or launch check stops installation.
 
-## The engine snapshot
+## What happens when the network fails
 
-The helper downloads the archive for the pinned ref, or the selected release tag in release mode, from GitHub and extracts it with `tar --strip-components=1` directly under `.make`. The result is a real SwiftPM package: `.make/Package.swift`, every engine source under `.make/Sources` and `.make/Tests`, the helper scripts under `.make/scripts`, and the swiftcheck package under `.make/swiftcheck`. A source added to the engine is present in the snapshot with no manifest to maintain, so a new engine file can never leave a consumer's cold build with a declared target and missing sources.
+A normal release lookup or download failure triggers a launch check of the installed executable. If it works, the installer prints a warning and reuses it. A new checkout without a working binary cannot recover this way.
 
-The extract is idempotent. It records an ETag in `.make/.swift-mk-snapshot-ref`, and a later run whose marker validates against upstream with a present `.make/Package.swift` skips the re-extract, so file mtimes stay stable and the tool-binary staleness guard does not force a rebuild. The snapshot swap keeps `.make/logs`, `.make/build.lock`, the binary, and its resource bundles in place. Both the swap and `make update-swift-mk` also preserve `.make/swift-mk.release-tag` and `.make/libIndexStore.dylib`.
-
-The engine repository commits `Package.resolved`, and the snapshot carries it into `.make`, so a consumer resolves the same dependency graph the engine reviewed with the lockfile change that selected it. That file records the macOS graph; a Linux Dependabot resolve that drops Darwin-only pins fails Verify until the lockfile is re-resolved on macOS with `swift package resolve`.
-
-## Release mode
-
-A consumer parse selects release mode only when all of these conditions apply:
-
-- The host runs macOS on Apple silicon: `uname -s` reports `Darwin`, and `uname -m` reports `arm64`.
-- `SWIFT_MK_DEV_DIR` is empty.
-- `SWIFT_MK_BUILD_REPO` is empty.
-- `SWIFT_MK_API_REF` has the default value `main`, and neither the make command line nor the environment sets it.
-
-Every other parse uses the existing `SWIFT_MK_API_REF` snapshot and source build behavior, including a consumer Makefile that sets `SWIFT_MK_API_REF` to another ref.
-
-The provisioning helper sends a HEAD request to `https://github.com/<repo>/releases/latest` and extracts the tag from the redirect to `/releases/tag/<tag>`. GitHub excludes drafts and prereleases from this lookup. The helper extracts the tag's codeload tarball into `.make`, applies the existing ETag validation to that tag, and records the repository and tag in `.make/.swift-mk-release`.
-
-If the latest-release lookup fails outside CI, the helper reuses the installed release only when the release record matches the repository, its tag matches the installed release tag and snapshot marker, and the marker is less than one hour old. As in ref mode, this window starts when the helper provisions the tarball; a later `304` response does not renew it. On reuse, the helper prints a `swift-mk:` warning with the failure reason, lookup URL, reused tag, and marker age, then continues the parse without writing under `.make`. Otherwise, the helper fails the parse with an `error:` line containing the failure reason and lookup URL.
-
-In release mode, `swift-mk-build.sh resolve` does not run `swift build`. It downloads `checksums.txt` and `swift-mk-engine_darwin_arm64.dmg` from the selected release and compares the disk image's SHA-256 digest with the matching line in `checksums.txt`. After the checksum matches, the script mounts the disk image read-only with `hdiutil`, copies `swift-mk` and every `*.bundle` folder into `.make`, and detaches the disk image. A failed download or checksum mismatch fails resolve with the tag, asset name, and URL in the error message.
-
-The engine loads `libIndexStore.dylib` through `@rpath`, which lets dyld, the macOS dynamic linker, search configured library folders. The release build records folders inside the build host's Xcode. dyld searches the folder containing `swift-mk` (`@loader_path`) before those folders.
-
-On every resolve, the script links `.make/libIndexStore.dylib` to the library under the active developer folder that `xcode-select -p` reports. It uses the XcodeDefault toolchain for Xcode or `usr/lib` for the Command Line Tools. The link lets the downloaded engine launch with Xcode at any path without changing the signed binary. Resolve fails with an instruction to select Xcode or the Command Line Tools when neither library exists.
-
-The script runs `swift-mk version` to confirm that the installed binary launches, then records the installed tag in `.make/swift-mk.release-tag`. It skips the download when that tag matches the selected release and the binary exists. Each resolve still checks the library link and confirms that the binary launches.
-
-## Dev-dir mode
-
-With `SWIFT_MK_DEV_DIR` set, the engine's own build and test read the checkout directly and never download. The snapshot mechanism still runs for `make smoke-fetch`, which extracts the local working tree into `.make` with `git ls-files` so a source added on disk is included before it is committed.
-
-## Fetch-path smoke test
-
-`make smoke-fetch` runs `swift-mk-sync.sh smoke-fetch`, which clears `.make`, extracts a fresh snapshot, and builds the swiftcheck package from `.make/swiftcheck`. SwiftPM validates every declared target's source directory at manifest load, so a snapshot that is missing a swiftcheck source fails the build here rather than in a consumer. This build is the completeness proof for the extracted tree.
+`make update-swift-mk` requests a fresh release download for a managed installation in online mode. A failed forced download stops the update. `make smoke-fetch` tests a fresh install and provisioning in a temporary directory. It leaves the project's installed binary and shared rules intact and refuses to run in offline mode.

@@ -13,11 +13,8 @@ import Foundation
 /// The chokepoint that drives the `swift` package manager, the SwiftPM peer of
 /// `Toolchain`. `Toolchain` is the one site that runs `xcodebuild`; `SwiftPM` is the
 /// one site that runs `swift build`/`swift test`/`swift run`, so a consumer or a dev
-/// tool never shells `swift` directly. Every invocation is authorized the same two ways
-/// as `Toolchain`: a make-path entry proves a live `make`/`swift-mk` ancestor through
-/// `GateProof`, and an in-process entry carries a `GateReceipt` that only a passed hard
-/// gate can mint. Each `swift` process runs inside `BuildLock`, so two builds in one
-/// worktree serialize on the shared `.build` instead of aborting each other.
+/// tool never shells `swift` directly. `BuildLock` serializes SwiftPM invocations
+/// in the same worktree.
 public enum SwiftPM {
   /// A non-zero status for an engine-internal precondition failure: a product operation
   /// invoked without a product name, a built product whose binary cannot be resolved, or
@@ -98,70 +95,6 @@ public enum SwiftPM {
     public let executablePath: String?
   }
 
-  // MARK: Make-path entries (GateProof)
-
-  /// Build the package, refused when not inside a swift-mk gated make flow.
-  @discardableResult
-  public static func build(_ request: Request) -> Int32 {
-    if let refusal = GateProof.refusal(entry: "swiftpm build") {
-      return refusal
-    }
-    return buildWithoutGateCheck(request)
-  }
-
-  /// Build a product and resolve its binary path.
-  public static func buildProduct(_ request: Request) -> ProductBuild {
-    if let refusal = GateProof.refusal(entry: "swiftpm build-product") {
-      return ProductBuild(status: refusal, binPath: nil, executablePath: nil)
-    }
-    return buildProductWithoutGateCheck(request)
-  }
-
-  /// Build the product if needed, then exec it forwarding `arguments`.
-  @discardableResult
-  public static func run(_ request: Request, arguments: [String]) -> Int32 {
-    if let refusal = GateProof.refusal(entry: "swiftpm run") {
-      return refusal
-    }
-    return runWithoutGateCheck(request, arguments: arguments)
-  }
-
-  /// Test the package.
-  @discardableResult
-  public static func test(_ request: TestRequest) -> Int32 {
-    if let refusal = GateProof.refusal(entry: "swiftpm test") {
-      return refusal
-    }
-    return testWithoutGateCheck(request)
-  }
-
-  // MARK: In-process entries (GateReceipt)
-
-  @discardableResult
-  public static func build(_ request: Request, receipt: GateReceipt) -> Int32 {
-    _ = receipt
-    return buildWithoutGateCheck(request)
-  }
-
-  public static func buildProduct(_ request: Request, receipt: GateReceipt) -> ProductBuild {
-    _ = receipt
-    return buildProductWithoutGateCheck(request)
-  }
-
-  @discardableResult
-  public static func run(
-    _ request: Request, arguments: [String], receipt: GateReceipt
-  ) -> Int32 {
-    _ = receipt
-    return runWithoutGateCheck(request, arguments: arguments)
-  }
-
-  @discardableResult
-  public static func test(_ request: TestRequest, receipt: GateReceipt) -> Int32 {
-    _ = receipt
-    return testWithoutGateCheck(request)
-  }
-
   // MARK: No-artifact operations (no gate, lock only)
 
   /// The package's built-products directory from `swift build --show-bin-path`. It
@@ -176,6 +109,7 @@ public enum SwiftPM {
       Shell.runStreamingStderr("swift", arguments, environment: request.environment)
     }
     guard result.status == 0 else {
+      Output.error("SwiftPM path lookup exited \(result.status): \(result.stdout)")
       return nil
     }
     // Take the last non-empty line: `--show-bin-path` prints the path last, after any
@@ -222,39 +156,33 @@ public enum SwiftPM {
         "swift", arguments, environment: request.environment, timeoutSeconds: timeoutSeconds)
     }
     if result.timedOut {
-      Output.error("swiftpm: swift package describe timed out after \(Int(timeoutSeconds))s")
+      Output.error(
+        "swift package describe timed out after \(Int(timeoutSeconds))s "
+          + "(exit \(result.status)): \(result.stdout)")
       return nil
     }
     guard result.status == 0 else {
+      Output.error("swift package describe exited \(result.status): \(result.stdout)")
       return nil
     }
     return result.stdout
   }
 
-  // MARK: Engine-internal
+  // MARK: SwiftPM commands
 
-  /// Build a product for an engine-owned tool (the swiftcheck analyzer) with the build
-  /// lock but NOT the gate. This builds swift-mk's own tooling while a gate is already
-  /// running, so there is no consumer-product gate to satisfy and it must not be
-  /// refused. Engine callers in `SwiftMkCore` only.
-  static func buildProductInternal(_ request: Request) -> ProductBuild {
-    buildProductWithoutGateCheck(request)
-  }
-
-  // MARK: Shared bodies
-
-  static func buildWithoutGateCheck(_ request: Request) -> Int32 {
+  @discardableResult
+  public static func build(_ request: Request) -> Int32 {
     runSwift("build", request, extra: productArguments(request))
   }
 
-  static func buildProductWithoutGateCheck(_ request: Request) -> ProductBuild {
+  public static func buildProduct(_ request: Request) -> ProductBuild {
     // A product operation needs a product name. Fail fast with a clear message rather
     // than building the whole package and returning a nil executable later.
     guard let product = request.product, !product.isEmpty else {
       Output.error("swiftpm build-product: a product name is required")
       return ProductBuild(status: resolutionFailureStatus, binPath: nil, executablePath: nil)
     }
-    let status = buildWithoutGateCheck(request)
+    let status = build(request)
     guard status == 0 else {
       return ProductBuild(status: status, binPath: nil, executablePath: nil)
     }
@@ -263,8 +191,9 @@ public enum SwiftPM {
     return ProductBuild(status: status, binPath: binPath, executablePath: executablePath)
   }
 
-  static func runWithoutGateCheck(_ request: Request, arguments: [String]) -> Int32 {
-    let built = buildProductWithoutGateCheck(request)
+  @discardableResult
+  public static func run(_ request: Request, arguments: [String]) -> Int32 {
+    let built = buildProduct(request)
     guard built.status == 0 else {
       return built.status
     }
@@ -278,7 +207,8 @@ public enum SwiftPM {
       executablePath, arguments, environment: request.environment)
   }
 
-  static func testWithoutGateCheck(_ request: TestRequest) -> Int32 {
+  @discardableResult
+  public static func test(_ request: TestRequest) -> Int32 {
     // Hold the lock across the whole sequence so the metallib staging step runs between
     // `--build-tests` and `--skip-build` without another build mutating `.build`. The
     // inner `runSwift` calls re-enter the lock through its depth counter.
@@ -313,7 +243,14 @@ public enum SwiftPM {
       [subcommand] + cacheArguments(for: request) + packageArguments(request)
       + configurationArguments(request) + extra + request.extraArguments
     return BuildLock.withLock {
-      Shell.runForwardingOutput("swift", arguments, environment: request.environment)
+      do {
+        let wrappers = try BuildCache.resolve()?.swiftPMEnvironment() ?? [:]
+        let environment = wrappers.merging(request.environment) { _, explicit in explicit }
+        return Shell.runForwardingOutput("swift", arguments, environment: environment)
+      } catch {
+        Output.error("Cannot prepare the compiler cache: \(error)")
+        return 1
+      }
     }
   }
 

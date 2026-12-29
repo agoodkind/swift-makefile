@@ -38,7 +38,10 @@ private func resolveGenerator(_ raw: String) throws -> Toolchain.Generator {
 }
 
 private func toolchainExit(_ status: Int32) throws {
-  if status != 0 { throw ExitCode(status) }
+  if status != 0 {
+    Output.error("toolchain: command exited with status \(status)")
+    throw ExitCode(status)
+  }
 }
 
 private func parseBuildSettings(_ settings: [String]) throws -> [String: String] {
@@ -84,12 +87,16 @@ struct ToolchainRequestOptions: ParsableArguments {
   @Argument(help: "Extra KEY=value build settings.")
   var settings: [String] = []
 
-  func request() throws -> Toolchain.Request {
+  func request(forTest: Bool = false) throws -> Toolchain.Request {
     let resolvedGenerator = try resolveGenerator(generator)
     if resolvedGenerator == .xcodegen, project == nil {
       throw ValidationError("xcodegen requires --project")
     }
-    let extra = try parseBuildSettings(settings)
+    // ArgumentParser includes flags after -- in the positional values.
+    let start = forTest ? settings.firstIndex { $0.hasPrefix("-") } : nil
+    let split = start ?? settings.endIndex
+    let extra = try parseBuildSettings(Array(settings[..<split]))
+    let flags = try Toolchain.provisioningArguments(enabled: allowProvisioningUpdates)
     let request = Toolchain.Request(
       generator: resolvedGenerator,
       scheme: scheme,
@@ -99,7 +106,8 @@ struct ToolchainRequestOptions: ParsableArguments {
       destination: destination,
       derivedDataPath: derivedDataPath,
       extraSettings: extra,
-      extraArguments: try Toolchain.provisioningArguments(enabled: allowProvisioningUpdates)
+      extraArguments: flags + settings[split...],
+      cacheArguments: cacheArguments()
     )
     if let key = Toolchain.forbiddenSigningSetting(in: request) {
       throw ValidationError(
@@ -108,6 +116,15 @@ struct ToolchainRequestOptions: ParsableArguments {
           + "and set the identity and team through the swift-mk signing source.")
     }
     return request
+  }
+
+  private func cacheArguments() -> [String] {
+    let environment = ProcessInfo.processInfo.environment
+    if let configured = environment["SWIFT_MK_XCODEBUILD_ARGS"] {
+      return Env.words(configured)
+    }
+    return BuildSettings.xcodeArguments(
+      environment: environment, majorVersion: ToolchainInfo.xcodeMajorVersion())
   }
 }
 
@@ -177,10 +194,12 @@ struct ToolchainBuildForTesting: ParsableCommand {
 // MARK: - ToolchainTest
 
 struct ToolchainTest: ParsableCommand {
-  static let configuration = CommandConfiguration(commandName: "test")
+  static let configuration = CommandConfiguration(
+    commandName: "test",
+    discussion: "Pass Xcode test flags after --, for example -- -only-testing:Suite/Case.")
   @OptionGroup var options: ToolchainRequestOptions
 
-  func run() throws { try toolchainExit(Toolchain.test(options.request())) }
+  func run() throws { try toolchainExit(Toolchain.test(options.request(forTest: true))) }
 }
 
 // MARK: - ToolchainAnalyze
@@ -233,11 +252,18 @@ struct SwiftPMRequestOptions: ParsableArguments {
   }
 
   func request(extraArguments: [String] = []) -> SwiftPM.Request {
-    SwiftPM.Request(
+    let environment = ProcessInfo.processInfo.environment
+    var cache: [String: String] = [:]
+    if Env.get("SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED").isEmpty {
+      cache = BuildSettings.resolve(environment: environment, toolchain: .detect())
+        .filter { $0.key.hasPrefix("SWIFT_MK_SWIFTPM_") }
+    }
+    return SwiftPM.Request(
       packagePath: packagePath,
       configuration: swiftPMConfiguration(),
       product: product,
-      extraArguments: extraArguments)
+      extraArguments: extraArguments,
+      environment: cache)
   }
 }
 

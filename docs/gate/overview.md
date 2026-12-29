@@ -1,24 +1,25 @@
-# Build gate
+# What stops a build
 
-The build gate runs the lint gates before any compile and refuses to compile when the lint gates have not passed in the same run. It is unbypassable: authorization comes from real `make` ancestry or an in-memory receipt, never from a value a caller can set.
+When Make needs to rebuild, `swift-mk make build` runs the project's compile command only after the required checks pass. A project with a separate build target can use `swift-mk build --command` to apply the checks to its own command. A lint failure stops the build before the compiler can produce a new product.
 
-## Two entry paths, one check
+## Which checks run
 
-A consumer reaches a gated compile two ways, and both run the same hard check over the same owned source set.
+The build checks project requirements, generates the project and prepares signing. It then checks [build tool invocations](../build/enforcement.md), source quality, target membership and [unused code](../deadcode/overview.md). It also audits dependencies and runs the project's log audit when the project supplies one.
 
-- The make path marks the run with [`GateProof`](../../Sources/SwiftMkCore/GateProof.swift), which proves the compile descends from a `make` invocation that ran the gates.
-- The in-process path is [`GatedBuild`](../../Sources/SwiftMkCore/GatedBuild.swift), which runs the gates and mints a capability receipt the compile consumes. The receipt has no public initializer, so a caller cannot forge one.
+Only a valid GitHub identity token for the current repository and workflow run lets a build defer lint to the [CI quality stage](../ci/overview.md). A missing token or a failed verification leaves the build checks active.
 
-Both paths run `Lint.runHardBuildCheck` over [`LintSourceSet`](../../Sources/SwiftMkCore/LintPolicy.swift), which discovers every tracked and untracked-but-not-ignored Swift file from git. A caller cannot narrow it, so `LINT_GATES`, `LINT_FILES`, `SWIFTLINT_TARGETS`, and `BYPASS_LINT` change neither the gates that run nor the files they see. The verification is in [`GateProofTests`](../../Tests/SwiftMkCoreTests/GateProofTests.swift) and [`HardGateTests`](../../Tests/SwiftMkCoreTests/HardGateTests.swift).
+## How paths select lint rules
 
-## Build chokepoints
+Git supplies tracked and untracked Swift files under the working directory. The engine omits ignored untracked files and declared generated outputs. Each tool applies its own exclusion patterns.
 
-Every build the engine drives goes through one of two chokepoints, so the gate, the lock, and the cache apply uniformly. [`Toolchain`](../../Sources/SwiftMkCore/Toolchain.swift) drives xcodebuild, and [`SwiftPM`](../../Sources/SwiftMkCore/SwiftPM.swift) drives the `swift` command-line tool as a subprocess. The engine links no swift-package-manager library; [NoLibSwiftPMImportTests](../../Tests/SwiftMkCoreTests/NoLibSwiftPMImportTests.swift) enforces that. See [build](../build/overview.md) for the routing contract and the cache flags.
+The engine treats a file as a test when its filename ends in `Tests.swift` or a parent directory name ends in `Tests`. The formatter checks both groups. SwiftLint applies the full project rules to app code and a smaller set to tests. Test files keep the test-specific and custom rules, plus the header check outside GitHub Actions. The engine reports complexity separately from other app findings. It omits test files from complexity, custom SwiftSyntax analysis and unused-code findings.
 
-## No direct toolchain in consumer files
+A path can misrepresent what a target actually builds. For example, a Swift file under a directory named `WidgetTests` would receive test rules even if the app compiled it. The membership check rejects that mismatch. It also rejects an app path that only test targets compile and app code outside every target. The check reads Xcode projects and Swift package descriptions without compiling the product.
 
-[`BuildToolingAudit`](../../Sources/SwiftMkCore/BuildToolingAudit.swift) fails the gate when a consumer Makefile invokes `tuist`, `xcodegen`, `xcodebuild`, or `codesign` directly instead of routing through `$(SWIFT_MK_BIN) toolchain`. There is no opt-out marker.
+## Which commands can check sources alone
 
-## Serialized per worktree
+`make lint` and `make check` inspect sources without requiring signing credentials or generating a project. They can also inspect an existing Xcode project or a root Swift package without a generation command. The commit hook checks staged changes without requiring a generated project.
 
-[`BuildLock`](../../Sources/SwiftMkCore/BuildLock.swift) serializes every build the engine drives in one worktree behind one re-entrant `flock`, while builds in separate worktrees stay parallel. See the [dead-code gate](../deadcode/overview.md) for why a partial index must never be scanned.
+A full build rejects file and line filters. `make lint-files` checks selected files, and `make lint-diff` checks staged changes. Neither command authorizes a later build.
+
+`make test` checks required settings and prepares the project before testing. Tests can compile code without running the build's lint checks. Direct toolchain commands also do not run lint.

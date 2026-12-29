@@ -81,6 +81,10 @@ public struct CommandOutput: Equatable, Sendable {
   public let stdout: String
   public let stderr: String
 
+  var failure: String {
+    "exit \(status): \(stderr)\(stdout)"
+  }
+
   public init(status: Int32, stdout: String, stderr: String) {
     self.status = status
     self.stdout = stdout
