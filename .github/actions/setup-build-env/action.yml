@@ -264,7 +264,16 @@ runs:
 
     # The installer writes the engine's Tuist pin before mise reads its configuration.
     - name: Install mise and Tuist
-      if: ${{ env.SWIFT_MK_POOL != '1' && (inputs.install-tuist == 'true' || (inputs.install-tuist == 'auto' && hashFiles('.tool-versions', 'mise.toml', 'Project.swift', 'Workspace.swift', 'Tuist.swift') != '')) }}
+      if: >-
+        ${{ env.SWIFT_MK_POOL != '1' && (inputs.install-tuist == 'true' ||
+            (inputs.install-tuist == 'auto' && hashFiles(
+              format('{0}/.tool-versions', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/mise.toml', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/Project.swift', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/Workspace.swift', env.SWIFT_MK_CI_PROJECT || '.'),
+              format('{0}/Tuist.swift', env.SWIFT_MK_CI_PROJECT || '.')
+            ) != '')) }}
+      working-directory: ${{ env.SWIFT_MK_CI_PROJECT || '.' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -285,7 +294,9 @@ runs:
         tuist version
 
     - name: Install XcodeGen
-      if: ${{ inputs.install-xcodegen == 'true' || (inputs.install-xcodegen == 'auto' && hashFiles('project.yml') != '') }}
+      if: >-
+        ${{ inputs.install-xcodegen == 'true' || (inputs.install-xcodegen == 'auto' &&
+            hashFiles(format('{0}/project.yml', env.SWIFT_MK_CI_PROJECT || '.')) != '') }}
       shell: bash
       run: |
         if ! command -v xcodegen; then
