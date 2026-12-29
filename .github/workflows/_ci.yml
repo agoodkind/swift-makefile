@@ -30,6 +30,12 @@ on:
       cache-version:
         type: string
         default: v1
+      cache-write:
+        type: string
+        default: ""
+      force-hosted:
+        type: boolean
+        default: false
       import-signing-cert:
         type: boolean
         default: false
@@ -255,7 +261,7 @@ jobs:
           CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
           CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
           IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-          FORCE_HOSTED: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-hosted') }}
+          FORCE_HOSTED: ${{ inputs.force-hosted || contains(github.event.pull_request.labels.*.name, 'ci-force-hosted') }}
           FORCE_POOL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-pool') }}
           TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
           RELEASE_TIMEOUT_MINUTES: ${{ inputs.release-timeout-minutes }}
@@ -313,6 +319,7 @@ jobs:
       brew-packages: ${{ inputs.brew-packages }}
       cache-profile: ${{ inputs.cache-profile }}
       cache-version: ${{ inputs.cache-version }}
+      cache-write: ${{ inputs.cache-write }}
       extra-cache-paths: ${{ inputs.extra-cache-paths }}
       fetch-depth: ${{ inputs.fetch-depth }}
       import-signing-cert: ${{ needs.route-verify.outputs.import_signing_cert == 'true' }}
@@ -352,6 +359,7 @@ jobs:
       brew-packages: ${{ inputs.brew-packages }}
       cache-profile: ${{ inputs.cache-profile }}
       cache-version: ${{ inputs.cache-version }}
+      cache-write: ${{ inputs.cache-write }}
       extra-cache-paths: ${{ inputs.extra-cache-paths }}
       fetch-depth: ${{ inputs.fetch-depth }}
       import-signing-cert: ${{ needs.route-verify.outputs.import_signing_cert == 'true' }}

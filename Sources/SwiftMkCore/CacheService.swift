@@ -22,23 +22,36 @@ public enum CacheOutput {
   public static func githubOutput(
     plan: CachePlan.Result, paths: CachePaths.Resolved
   ) -> String {
-    // The compile-cache step passes these paths to `actions/cache`, which fails on an
-    // empty path list. Both CAS stores can resolve to nil (both set to an off-token), so
-    // report the compile cache enabled only when the policy allows it AND a path exists.
+    // Each cache step passes its paths to `actions/cache`, which fails on an empty
+    // path list. Report each rolling bucket enabled only when policy allows it and
+    // at least one path exists.
+    let ccacheEnabled = plan.ccacheCacheEnabled && !paths.ccache.isEmpty
+    let extraEnabled = plan.extraCacheEnabled && !paths.extra.isEmpty
     let compileEnabled = plan.compileCacheEnabled && !paths.compile.isEmpty
     var lines: [String] = [
       "dependency-cache-enabled=\(plan.dependencyCacheEnabled)",
+      "ccache-cache-enabled=\(ccacheEnabled)",
+      "extra-cache-enabled=\(extraEnabled)",
       "build-cache-enabled=\(plan.buildCacheEnabled)",
       "compile-cache-enabled=\(compileEnabled)",
+      "cache-write=\(plan.cacheWrite)",
       "dependency-key=\(plan.dependencyKey)",
     ]
     lines.append(
       contentsOf: heredoc("dependency-restore-keys", "CACHE_KEYS", plan.dependencyRestoreKeys))
+    lines.append("ccache-key=\(plan.ccacheKey)")
+    lines.append(
+      contentsOf: heredoc("ccache-restore-keys", "CACHE_KEYS", plan.ccacheRestoreKeys))
+    lines.append("extra-key=\(plan.extraKey)")
+    lines.append(
+      contentsOf: heredoc("extra-restore-keys", "CACHE_KEYS", plan.extraRestoreKeys))
     lines.append("build-key=\(plan.buildKey)")
     lines.append(contentsOf: heredoc("build-restore-keys", "CACHE_KEYS", plan.buildRestoreKeys))
     lines.append("compile-key=\(plan.compileKey)")
     lines.append(contentsOf: heredoc("compile-restore-keys", "CACHE_KEYS", plan.compileRestoreKeys))
     lines.append(contentsOf: heredoc("dependency-paths", "CACHE_PATHS", paths.dependency))
+    lines.append(contentsOf: heredoc("ccache-paths", "CACHE_PATHS", paths.ccache))
+    lines.append(contentsOf: heredoc("extra-paths", "CACHE_PATHS", paths.extra))
     lines.append(contentsOf: heredoc("build-paths", "CACHE_PATHS", paths.build))
     lines.append(contentsOf: heredoc("compile-paths", "CACHE_PATHS", paths.compile))
     return lines.joined(separator: "\n") + "\n"
@@ -60,6 +73,14 @@ public enum CacheOutput {
     lines.append(
       contentsOf: heredoc(
         "SWIFT_MK_CACHE_DEPENDENCY_RESTORE_KEYS", "CACHE_KEYS", plan.dependencyRestoreKeys))
+    lines.append("SWIFT_MK_CACHE_CCACHE_KEY=\(plan.ccacheKey)")
+    lines.append(
+      contentsOf: heredoc(
+        "SWIFT_MK_CACHE_CCACHE_RESTORE_KEYS", "CACHE_KEYS", plan.ccacheRestoreKeys))
+    lines.append("SWIFT_MK_CACHE_EXTRA_KEY=\(plan.extraKey)")
+    lines.append(
+      contentsOf: heredoc(
+        "SWIFT_MK_CACHE_EXTRA_RESTORE_KEYS", "CACHE_KEYS", plan.extraRestoreKeys))
     lines.append("SWIFT_MK_CACHE_BUILD_KEY=\(plan.buildKey)")
     lines.append(
       contentsOf: heredoc("SWIFT_MK_CACHE_BUILD_RESTORE_KEYS", "CACHE_KEYS", plan.buildRestoreKeys))
@@ -69,6 +90,8 @@ public enum CacheOutput {
         "SWIFT_MK_CACHE_COMPILE_RESTORE_KEYS", "CACHE_KEYS", plan.compileRestoreKeys))
     lines.append(
       contentsOf: heredoc("SWIFT_MK_CACHE_DEPENDENCY_PATHS", "CACHE_PATHS", paths.dependency))
+    lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_CCACHE_PATHS", "CACHE_PATHS", paths.ccache))
+    lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_EXTRA_PATHS", "CACHE_PATHS", paths.extra))
     lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_BUILD_PATHS", "CACHE_PATHS", paths.build))
     lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_COMPILE_PATHS", "CACHE_PATHS", paths.compile))
     return lines.joined(separator: "\n") + "\n"
@@ -144,6 +167,14 @@ public enum CacheService {
     for path in paths.dependency {
       Output.log("  \(path)")
     }
+    Output.log("ccache:")
+    for path in paths.ccache {
+      Output.log("  \(path)")
+    }
+    Output.log("extra:")
+    for path in paths.extra {
+      Output.log("  \(path)")
+    }
     Output.log("build:")
     for path in paths.build {
       Output.log("  \(path)")
@@ -159,7 +190,7 @@ public enum CacheService {
   public static func runInfo() -> Int32 {
     Output.info("cache info: inspecting cache directories")
     let paths = resolvedPaths()
-    for path in paths.dependency + paths.build + paths.compile {
+    for path in paths.dependency + paths.ccache + paths.extra + paths.build + paths.compile {
       let absolute = absolutePath(path)
       if FileManager.default.fileExists(atPath: absolute) {
         Output.log("present  \(directorySize(absolute))\t\(path)")
@@ -178,7 +209,7 @@ public enum CacheService {
     Output.info("cache clean: removing local cache directories")
     let paths = resolvedPaths()
     var removed = 0
-    for path in paths.dependency + paths.build + paths.compile {
+    for path in paths.dependency + paths.ccache + paths.extra + paths.build + paths.compile {
       let absolute = absolutePath(path)
       guard isWithinSafeRoots(absolute) else {
         Output.error("cache clean: refusing to remove path outside HOME or the workspace: \(path)")
@@ -279,7 +310,23 @@ public enum CacheService {
       compileWriter: writer,
       compileRunUnique: compileRunUnique(),
       isCompileWriter: isCompileWriterGate(writer),
-      isRemoteCASConnected: !Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH").isEmpty)
+      isRemoteCASConnected: !Env.get("SWIFT_MK_CAS_REMOTE_SERVICE_PATH").isEmpty,
+      hasExtraCachePaths: !extraCachePaths().isEmpty,
+      cacheWrite: resolveCacheWrite(
+        explicit: Env.get("CACHE_WRITE"),
+        ref: Env.get("GITHUB_REF"),
+        defaultBranch: Env.get("DEFAULT_BRANCH")))
+  }
+
+  /// Decide whether GitHub Actions caches should save on this run. Explicit `"true"`
+  /// or `"false"` overrides the branch check; an empty value writes only on the
+  /// repository default branch so pull requests stay read-only.
+  static func resolveCacheWrite(explicit: String, ref: String, defaultBranch: String) -> Bool {
+    let normalized = explicit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if normalized == "true" { return true }
+    if normalized == "false" { return false }
+    guard !defaultBranch.isEmpty else { return true }
+    return ref == "refs/heads/\(defaultBranch)"
   }
 
   /// The gates that actually compile the package and therefore own the compile cache.

@@ -57,6 +57,12 @@ inputs:
     description: Bearer token for authenticating against the remote CAS broker.
     required: false
     default: ""
+  cache-write:
+    description: >-
+      Whether GitHub Actions caches save on this run ("true", "false", or empty
+      to save only on the repository default branch).
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -219,15 +225,17 @@ runs:
       env:
         CACHE_PROFILE: ${{ inputs.cache-profile }}
         CACHE_VERSION: ${{ inputs.cache-version }}
+        CACHE_WRITE: ${{ inputs.cache-write }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         SWIFT_MK_CI_GATE: ${{ inputs.gate }}
         DEPENDENCY_HASH: ${{ steps.dependency-hash.outputs.value }}
         BUILD_HASH: ${{ hashFiles('Package.swift', 'Package.resolved', 'Project.swift', 'Workspace.swift', 'Tuist.swift', 'Tuist/Package.swift', 'Tuist/Package.resolved', 'Tools/Package.swift', 'Tools/Package.resolved', 'project.yml', 'Makefile') }}
         EXTRA_CACHE_PATHS: ${{ inputs.extra-cache-paths }}
       run: '"${SWIFT_MK_BIN}" cache plan'
 
-    - name: Restore dependency cache
-      if: steps.cache-plan.outputs.dependency-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
-      uses: actions/cache@v5
+    - name: Restore and save dependency cache
+      if: steps.cache-plan.outputs.dependency-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write == 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache@v6
       with:
         # Keys and paths come from the job environment, not from the plan step's
         # outputs. The save half of this action runs as a post step that re-evaluates
@@ -240,9 +248,57 @@ runs:
         key: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_KEY }}
         restore-keys: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_RESTORE_KEYS }}
 
+    - name: Restore dependency cache
+      if: steps.cache-plan.outputs.dependency-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write != 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_DEPENDENCY_RESTORE_KEYS }}
+
+    - name: Restore and save ccache
+      if: steps.cache-plan.outputs.ccache-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write == 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_CCACHE_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_CCACHE_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_CCACHE_RESTORE_KEYS }}
+
+    - name: Restore ccache
+      if: steps.cache-plan.outputs.ccache-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write != 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_CCACHE_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_CCACHE_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_CCACHE_RESTORE_KEYS }}
+
+    - name: Restore and save extra cache paths
+      if: steps.cache-plan.outputs.extra-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write == 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_EXTRA_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_EXTRA_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_EXTRA_RESTORE_KEYS }}
+
+    - name: Restore extra cache paths
+      if: steps.cache-plan.outputs.extra-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write != 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_EXTRA_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_EXTRA_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_EXTRA_RESTORE_KEYS }}
+
+    - name: Restore and save build intermediate cache
+      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write == 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_BUILD_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_BUILD_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_BUILD_RESTORE_KEYS }}
+
     - name: Restore build intermediate cache
-      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
-      uses: actions/cache@v5
+      if: steps.cache-plan.outputs.build-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write != 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.SWIFT_MK_CACHE_BUILD_PATHS }}
         key: ${{ env.SWIFT_MK_CACHE_BUILD_KEY }}
@@ -255,8 +311,16 @@ runs:
     # an empty pile over a full one. Restore-keys prefer this gate's own latest pile,
     # then any sibling gate's pile for the same dependencies.
     - name: Restore and roll compile cache
-      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && env.SWIFT_MK_POOL != '1'
-      uses: actions/cache@v5
+      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write == 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.SWIFT_MK_CACHE_COMPILE_PATHS }}
+        key: ${{ env.SWIFT_MK_CACHE_COMPILE_KEY }}
+        restore-keys: ${{ env.SWIFT_MK_CACHE_COMPILE_RESTORE_KEYS }}
+
+    - name: Restore compile cache
+      if: steps.cache-plan.outputs.compile-cache-enabled == 'true' && steps.cache-plan.outputs.cache-write != 'true' && env.SWIFT_MK_POOL != '1'
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.SWIFT_MK_CACHE_COMPILE_PATHS }}
         key: ${{ env.SWIFT_MK_CACHE_COMPILE_KEY }}

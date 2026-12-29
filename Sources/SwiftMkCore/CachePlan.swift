@@ -53,6 +53,11 @@ public enum CachePlan {
     public var isCompileWriter: Bool
     /// Whether the job uses the remote CAS instead of the build and compile caches.
     public var isRemoteCASConnected: Bool
+    /// Whether the caller declared non-empty `EXTRA_CACHE_PATHS`.
+    public var hasExtraCachePaths: Bool
+    /// Whether this run should save GitHub Actions caches (true on default-branch runs,
+    /// false for read-only pull request restores).
+    public var cacheWrite: Bool
 
     public init(
       profile: String,
@@ -67,7 +72,9 @@ public enum CachePlan {
       compileWriter: String = "",
       compileRunUnique: String = "",
       isCompileWriter: Bool = false,
-      isRemoteCASConnected: Bool = false
+      isRemoteCASConnected: Bool = false,
+      hasExtraCachePaths: Bool = false,
+      cacheWrite: Bool = true
     ) {
       self.profile = profile
       self.version = version
@@ -82,19 +89,64 @@ public enum CachePlan {
       self.compileRunUnique = compileRunUnique
       self.isCompileWriter = isCompileWriter
       self.isRemoteCASConnected = isRemoteCASConnected
+      self.hasExtraCachePaths = hasExtraCachePaths
+      self.cacheWrite = cacheWrite
     }
   }
 
   public struct Result: Equatable {
     public var dependencyCacheEnabled: Bool
+    public var ccacheCacheEnabled: Bool
+    public var extraCacheEnabled: Bool
     public var buildCacheEnabled: Bool
     public var compileCacheEnabled: Bool
+    public var cacheWrite: Bool
     public var dependencyKey: String
     public var dependencyRestoreKeys: [String]
+    public var ccacheKey: String
+    public var ccacheRestoreKeys: [String]
+    public var extraKey: String
+    public var extraRestoreKeys: [String]
     public var buildKey: String
     public var buildRestoreKeys: [String]
     public var compileKey: String
     public var compileRestoreKeys: [String]
+
+    public init(
+      dependencyCacheEnabled: Bool,
+      buildCacheEnabled: Bool,
+      compileCacheEnabled: Bool,
+      dependencyKey: String,
+      dependencyRestoreKeys: [String],
+      buildKey: String,
+      buildRestoreKeys: [String],
+      compileKey: String,
+      compileRestoreKeys: [String],
+      ccacheCacheEnabled: Bool = false,
+      extraCacheEnabled: Bool = false,
+      cacheWrite: Bool = true,
+      ccacheKey: String = "",
+      ccacheRestoreKeys: [String] = [],
+      extraKey: String = "",
+      extraRestoreKeys: [String] = []
+    ) {
+      self.dependencyCacheEnabled = dependencyCacheEnabled
+      self.ccacheCacheEnabled = ccacheCacheEnabled
+      self.extraCacheEnabled = extraCacheEnabled
+      self.buildCacheEnabled = buildCacheEnabled
+      self.compileCacheEnabled = compileCacheEnabled
+      self.cacheWrite = cacheWrite
+      self.dependencyKey = dependencyKey
+      self.dependencyRestoreKeys = dependencyRestoreKeys
+      self.ccacheKey = ccacheKey
+      self.ccacheRestoreKeys = ccacheRestoreKeys
+      self.extraKey = extraKey
+      self.extraRestoreKeys = extraRestoreKeys
+      self.buildKey = buildKey
+      self.buildRestoreKeys = buildRestoreKeys
+      self.compileKey = compileKey
+      self.compileRestoreKeys = compileRestoreKeys
+    }
   }
 
   private static let allowedKeyCharacters: Set<Character> = Set(
@@ -129,16 +181,20 @@ public enum CachePlan {
     let profile = inputs.profile.lowercased()
     let dependencyEnabled: Bool
     let buildEnabled: Bool
+    let extraEnabled: Bool
     switch profile {
     case "safe":
       dependencyEnabled = true
       buildEnabled = !inputs.isRemoteCASConnected
+      extraEnabled = inputs.hasExtraCachePaths
     case "dependencies", "dependency", "deps":
       dependencyEnabled = true
       buildEnabled = false
+      extraEnabled = false
     case "off", "none", "false", "0":
       dependencyEnabled = false
       buildEnabled = false
+      extraEnabled = false
     default:
       throw PlanError.unknownProfile(profile)
     }
@@ -161,6 +217,9 @@ public enum CachePlan {
     // bucket). A lint gate never touches it, so it cannot freeze an empty pile.
     let compileEnabled =
       dependencyEnabled && inputs.isCompileWriter && !inputs.isRemoteCASConnected
+    // C and C++ compiler caches stay active alongside remote CAS because LLVM CAS does
+    // not cache external CMake or ccache invocations.
+    let ccacheEnabled = dependencyEnabled && inputs.isCompileWriter
     let writer = sanitizeKeyPart(inputs.compileWriter.isEmpty ? "gate" : inputs.compileWriter)
     let runUnique = sanitizeKeyPart(inputs.compileRunUnique.isEmpty ? "0" : inputs.compileRunUnique)
     // The weekly epoch caps the rolling history: within a week the family is stable so
@@ -168,6 +227,8 @@ public enum CachePlan {
     // piles fall out of the restore prefix and age out under GitHub's expiry, rather
     // than one fresh entry per run accumulating forever against the cache quota.
     let compileFamily = "\(prefix)-compile-\(inputs.weeklyEpoch)-deps-\(dependencyHash)"
+    let ccacheFamily = "\(prefix)-ccache-\(inputs.weeklyEpoch)"
+    let extraFamily = "\(prefix)-extra-\(inputs.weeklyEpoch)-deps-\(dependencyHash)"
 
     return Result(
       dependencyCacheEnabled: dependencyEnabled,
@@ -184,6 +245,13 @@ public enum CachePlan {
       // any sibling gate's pile for the same dependencies (content-addressing keeps only
       // the matching entries, so a mismatched sibling pile is harmless, never wrong).
       compileKey: "\(compileFamily)-\(writer)-\(runUnique)",
-      compileRestoreKeys: ["\(compileFamily)-\(writer)-", "\(compileFamily)-"])
+      compileRestoreKeys: ["\(compileFamily)-\(writer)-", "\(compileFamily)-"],
+      ccacheCacheEnabled: ccacheEnabled,
+      extraCacheEnabled: extraEnabled,
+      cacheWrite: inputs.cacheWrite,
+      ccacheKey: "\(ccacheFamily)-\(runUnique)",
+      ccacheRestoreKeys: ["\(ccacheFamily)-"],
+      extraKey: "\(extraFamily)-\(runUnique)",
+      extraRestoreKeys: ["\(extraFamily)-"])
   }
 }
