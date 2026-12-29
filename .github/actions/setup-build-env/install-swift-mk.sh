@@ -22,7 +22,9 @@ select_source() {
         # Release jobs check out the source commit separately from the workflow.
         export SWIFT_MK_DEV_DIR="${SWIFT_MK_CI_SOURCE:-$1}"
         # Keep SwiftPM checkouts outside the cache action's manifest scan.
-        SWIFT_MK_BUILD_SCRATCH_PATH=$(mktemp -d "${RUNNER_TEMP:?}/swift-mk-build.XXXXXXXX")
+        if [[ -z "${SWIFT_MK_BUILD_SCRATCH_PATH:-}" ]]; then
+            SWIFT_MK_BUILD_SCRATCH_PATH=$(mktemp -d "${RUNNER_TEMP:?}/swift-mk-build.XXXXXXXX")
+        fi
         export SWIFT_MK_BUILD_SCRATCH_PATH
     fi
 }

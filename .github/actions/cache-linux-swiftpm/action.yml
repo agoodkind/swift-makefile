@@ -1,0 +1,26 @@
+name: Cache Linux SwiftPM build
+description: Restore and save Linux SwiftPM dependency mirrors and release build scratch outputs.
+
+inputs:
+  swift-image:
+    description: Linux Swift container image tag used to scope build caches.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Cache SwiftPM dependency resolution
+      uses: actions/cache@v6
+      with:
+        path: /tmp/swiftpm-cache/org.swift.swiftpm
+        key: swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+        restore-keys: |
+          swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Cache Linux SwiftPM build
+      uses: actions/cache@v6
+      with:
+        path: /tmp/swift-mk-linux-build
+        key: swiftpm-linux-build-${{ runner.os }}-${{ runner.arch }}-${{ inputs.swift-image }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          swiftpm-linux-build-${{ runner.os }}-${{ runner.arch }}-${{ inputs.swift-image }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
