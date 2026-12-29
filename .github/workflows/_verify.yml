@@ -185,6 +185,20 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: '"${SWIFT_MK_BIN}" ci release-build'
 
+      - name: Save ccache from self-hosted build
+        if: ${{ env.SWIFT_MK_POOL == '1' && env.SWIFT_MK_CACHE_WRITE == 'true' && env.SWIFT_MK_CACHE_CCACHE_ENABLED == 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.SWIFT_MK_CACHE_CCACHE_PATHS }}
+          key: ${{ env.SWIFT_MK_CACHE_CCACHE_KEY }}
+
+      - name: Save extra cache paths from self-hosted build
+        if: ${{ env.SWIFT_MK_POOL == '1' && env.SWIFT_MK_CACHE_WRITE == 'true' && env.SWIFT_MK_CACHE_EXTRA_ENABLED == 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.SWIFT_MK_CACHE_EXTRA_PATHS }}
+          key: ${{ env.SWIFT_MK_CACHE_EXTRA_KEY }}
+
       - name: Restore the keychain search list
         if: ${{ always() && steps.cert.outputs.keychain != '' }}
         shell: bash

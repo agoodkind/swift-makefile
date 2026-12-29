@@ -20,14 +20,15 @@ import Foundation
 /// heredoc delimiter, the format `actions/cache` reads for list inputs.
 public enum CacheOutput {
   public static func githubOutput(
-    plan: CachePlan.Result, paths: CachePaths.Resolved
+    plan: CachePlan.Result, paths: CachePaths.Resolved, home: String? = nil
   ) -> String {
+    let effectivePaths = home.map { CacheService.portablePaths(paths, home: $0) } ?? paths
     // Each cache step passes its paths to `actions/cache`, which fails on an empty
     // path list. Report each rolling bucket enabled only when policy allows it and
     // at least one path exists.
-    let ccacheEnabled = plan.ccacheCacheEnabled && !paths.ccache.isEmpty
-    let extraEnabled = plan.extraCacheEnabled && !paths.extra.isEmpty
-    let compileEnabled = plan.compileCacheEnabled && !paths.compile.isEmpty
+    let ccacheEnabled = plan.ccacheCacheEnabled && !effectivePaths.ccache.isEmpty
+    let extraEnabled = plan.extraCacheEnabled && !effectivePaths.extra.isEmpty
+    let compileEnabled = plan.compileCacheEnabled && !effectivePaths.compile.isEmpty
     var lines: [String] = [
       "dependency-cache-enabled=\(plan.dependencyCacheEnabled)",
       "ccache-cache-enabled=\(ccacheEnabled)",
@@ -49,11 +50,11 @@ public enum CacheOutput {
     lines.append(contentsOf: heredoc("build-restore-keys", "CACHE_KEYS", plan.buildRestoreKeys))
     lines.append("compile-key=\(plan.compileKey)")
     lines.append(contentsOf: heredoc("compile-restore-keys", "CACHE_KEYS", plan.compileRestoreKeys))
-    lines.append(contentsOf: heredoc("dependency-paths", "CACHE_PATHS", paths.dependency))
-    lines.append(contentsOf: heredoc("ccache-paths", "CACHE_PATHS", paths.ccache))
-    lines.append(contentsOf: heredoc("extra-paths", "CACHE_PATHS", paths.extra))
-    lines.append(contentsOf: heredoc("build-paths", "CACHE_PATHS", paths.build))
-    lines.append(contentsOf: heredoc("compile-paths", "CACHE_PATHS", paths.compile))
+    lines.append(contentsOf: heredoc("dependency-paths", "CACHE_PATHS", effectivePaths.dependency))
+    lines.append(contentsOf: heredoc("ccache-paths", "CACHE_PATHS", effectivePaths.ccache))
+    lines.append(contentsOf: heredoc("extra-paths", "CACHE_PATHS", effectivePaths.extra))
+    lines.append(contentsOf: heredoc("build-paths", "CACHE_PATHS", effectivePaths.build))
+    lines.append(contentsOf: heredoc("compile-paths", "CACHE_PATHS", effectivePaths.compile))
     return lines.joined(separator: "\n") + "\n"
   }
 
@@ -67,9 +68,17 @@ public enum CacheOutput {
   /// is set once and readable from every later step including the post steps, so the
   /// save half sees the same key and paths the restore half used.
   public static func githubEnv(
-    plan: CachePlan.Result, paths: CachePaths.Resolved
+    plan: CachePlan.Result, paths: CachePaths.Resolved, home: String? = nil
   ) -> String {
-    var lines: [String] = ["SWIFT_MK_CACHE_DEPENDENCY_KEY=\(plan.dependencyKey)"]
+    let effectivePaths = home.map { CacheService.portablePaths(paths, home: $0) } ?? paths
+    let ccacheEnabled = plan.ccacheCacheEnabled && !effectivePaths.ccache.isEmpty
+    let extraEnabled = plan.extraCacheEnabled && !effectivePaths.extra.isEmpty
+    var lines: [String] = [
+      "SWIFT_MK_CACHE_WRITE=\(plan.cacheWrite)",
+      "SWIFT_MK_CACHE_CCACHE_ENABLED=\(ccacheEnabled)",
+      "SWIFT_MK_CACHE_EXTRA_ENABLED=\(extraEnabled)",
+      "SWIFT_MK_CACHE_DEPENDENCY_KEY=\(plan.dependencyKey)",
+    ]
     lines.append(
       contentsOf: heredoc(
         "SWIFT_MK_CACHE_DEPENDENCY_RESTORE_KEYS", "CACHE_KEYS", plan.dependencyRestoreKeys))
@@ -89,11 +98,16 @@ public enum CacheOutput {
       contentsOf: heredoc(
         "SWIFT_MK_CACHE_COMPILE_RESTORE_KEYS", "CACHE_KEYS", plan.compileRestoreKeys))
     lines.append(
-      contentsOf: heredoc("SWIFT_MK_CACHE_DEPENDENCY_PATHS", "CACHE_PATHS", paths.dependency))
-    lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_CCACHE_PATHS", "CACHE_PATHS", paths.ccache))
-    lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_EXTRA_PATHS", "CACHE_PATHS", paths.extra))
-    lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_BUILD_PATHS", "CACHE_PATHS", paths.build))
-    lines.append(contentsOf: heredoc("SWIFT_MK_CACHE_COMPILE_PATHS", "CACHE_PATHS", paths.compile))
+      contentsOf: heredoc(
+        "SWIFT_MK_CACHE_DEPENDENCY_PATHS", "CACHE_PATHS", effectivePaths.dependency))
+    lines.append(
+      contentsOf: heredoc("SWIFT_MK_CACHE_CCACHE_PATHS", "CACHE_PATHS", effectivePaths.ccache))
+    lines.append(
+      contentsOf: heredoc("SWIFT_MK_CACHE_EXTRA_PATHS", "CACHE_PATHS", effectivePaths.extra))
+    lines.append(
+      contentsOf: heredoc("SWIFT_MK_CACHE_BUILD_PATHS", "CACHE_PATHS", effectivePaths.build))
+    lines.append(
+      contentsOf: heredoc("SWIFT_MK_CACHE_COMPILE_PATHS", "CACHE_PATHS", effectivePaths.compile))
     return lines.joined(separator: "\n") + "\n"
   }
 
@@ -146,17 +160,54 @@ public enum CacheService {
       return usageExitCode
     }
     let paths = resolvedPaths()
+    let home = currentHome()
     Output.info("cache plan: appending plan to \(outputPath) and \(environmentPath)")
     do {
       try appendToFile(
-        path: outputPath, text: CacheOutput.githubOutput(plan: plan, paths: paths))
+        path: outputPath, text: CacheOutput.githubOutput(plan: plan, paths: paths, home: home))
       try appendToFile(
-        path: environmentPath, text: CacheOutput.githubEnv(plan: plan, paths: paths))
+        path: environmentPath, text: CacheOutput.githubEnv(plan: plan, paths: paths, home: home))
     } catch {
       Output.error("cache plan: could not write the plan: \(error)")
       return usageExitCode
     }
     return 0
+  }
+
+  /// Rewrite leading `<home>/` prefixes to `~/` so GitHub Actions cache archives
+  /// saved on a self-hosted runner (for example `/Users/admin`) restore cleanly on
+  /// a GitHub-hosted runner (`/Users/runner`).
+  public static func portablePaths(
+    _ paths: CachePaths.Resolved, home: String
+  ) -> CachePaths.Resolved {
+    CachePaths.Resolved(
+      dependency: paths.dependency.map { portablePath($0, home: home) },
+      build: paths.build.map { portablePath($0, home: home) },
+      compile: paths.compile.map { portablePath($0, home: home) },
+      ccache: paths.ccache.map { portablePath($0, home: home) },
+      extra: paths.extra.map { portablePath($0, home: home) })
+  }
+
+  static func portablePath(_ path: String, home: String) -> String {
+    var normalizedHome = home
+    while normalizedHome.count > 1, normalizedHome.hasSuffix("/") {
+      normalizedHome.removeLast()
+    }
+    guard !normalizedHome.isEmpty, normalizedHome != "/" else {
+      return path
+    }
+    if path == normalizedHome {
+      return "~"
+    }
+    let prefix = normalizedHome + "/"
+    if path.hasPrefix(prefix) {
+      return "~/" + path.dropFirst(prefix.count)
+    }
+    return path
+  }
+
+  static func currentHome() -> String {
+    Env.get("HOME", FileManager.default.homeDirectoryForCurrentUser.path)
   }
 
   /// `cache paths`: print the resolved cacheable directories, grouped by bucket.
@@ -364,7 +415,7 @@ public enum CacheService {
   static func resolvedPaths() -> CachePaths.Resolved {
     // Honor $HOME (what the former shell used and what CI sets), falling back to the
     // account home only when it is unset.
-    let home = Env.get("HOME", FileManager.default.homeDirectoryForCurrentUser.path)
+    let home = currentHome()
     let inputs = CachePaths.Inputs(
       home: home,
       derivedDataPath: Toolchain.resolvedDerivedDataPath(),
