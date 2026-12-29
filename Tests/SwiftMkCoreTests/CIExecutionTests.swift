@@ -118,7 +118,7 @@ enum CIExecutionTests {
         "context=Build state=success description=success",
         "context=Tests state=failure description=failure",
         "context=Quality state=error description=cancelled",
-        "context=Release dry run state=error description=cancelled",
+        "context=Release state=error description=cancelled",
       ])
   }
 
@@ -139,7 +139,7 @@ enum CIExecutionTests {
     let runner = Runner()
     runner.failure = "api"
     try CIVerify(workflow: runner.workflow()).publishSkipped()
-    let names = ["Build", "Tests", "Quality", "Release dry run"]
+    let names = ["Build", "Tests", "Quality", "Release"]
     #expect(runner.statuses == names.map { "context=\($0) state=success description=skipped" })
     #expect(!runner.log.contains("fixture-key"))
   }
