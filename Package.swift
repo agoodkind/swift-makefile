@@ -32,7 +32,7 @@ let package = Package(
       revision: "ed1f232d33b8e03956af0f4206fbd30171a43138"),
     .package(url: "https://github.com/tuist/XcodeProj.git", "9.13.0"..<"10.0.0"),
     .package(url: "https://github.com/kylef/PathKit.git", from: "1.0.0"),
-    .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "603.0.2"),
+    .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
     // The fetch tests use SwiftNIO to run a local HTTP server.
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
   ],
