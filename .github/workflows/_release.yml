@@ -120,11 +120,12 @@ concurrency:
 
 jobs:
   swift-image:
+    name: Linux
     if: ${{ github.repository == 'agoodkind/swift-makefile' }}
     uses: ./.github/workflows/_swift-image.yml
 
   source:
-    name: Resolve Release Source
+    name: Source
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
@@ -158,7 +159,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci resolve-release-source'
 
   plan-runners:
-    name: Route Release Job
+    name: Route
     needs: source
     if: ${{ !cancelled() && needs.source.result == 'success' && needs.source.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
@@ -169,6 +170,7 @@ jobs:
       contents: read
     outputs:
       build_label: ${{ steps.plan.outputs.label }}
+      display: ${{ steps.plan.outputs.display }}
       on_pool: ${{ steps.plan.outputs.on_pool }}
     steps:
       - name: Check out the swift-makefile engine
@@ -197,7 +199,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci plan-runner'
 
   meta:
-    name: Meta
+    name: Metadata
     needs: source
     if: ${{ !cancelled() && needs.source.result == 'success' && needs.source.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
@@ -234,7 +236,7 @@ jobs:
         run: make release-meta
 
   build-linux-release:
-    name: Build Linux release
+    name: Linux / Build
     if: ${{ github.repository == 'agoodkind/swift-makefile' && needs.source.outputs.enabled == 'true' }}
     needs: [swift-image, source, meta]
     runs-on: ubuntu-latest
@@ -272,7 +274,7 @@ jobs:
           overwrite: true
 
   watch-build-queue:
-    name: Watch Build Queue
+    name: Self-hosted Build Timeout
     needs: [meta, plan-runners]
     if: >-
       ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' &&
@@ -304,7 +306,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci watch-pool-queue --pool-label "$POOL_LABEL" --timeout-seconds "$TIMEOUT_SECONDS"'
 
   build:
-    name: Build
+    name: macOS (${{ needs.plan-runners.outputs.display }}) / Build
     needs: [meta, plan-runners]
     if: ${{ !cancelled() && needs.meta.result == 'success' && needs.plan-runners.result == 'success' }}
     runs-on: ${{ needs.plan-runners.outputs.build_label }}
@@ -485,7 +487,7 @@ jobs:
         run: make release-publish
 
   watch-post-publish-queue:
-    name: Watch Post-publish Queue
+    name: Self-hosted Verify Timeout
     needs: [publish, plan-runners]
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.plan-runners.outputs.on_pool == 'true' && inputs.smoke-asset != '' }}
     runs-on: ubuntu-latest
@@ -515,7 +517,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci watch-pool-queue --pool-label "$POOL_LABEL" --timeout-seconds "$TIMEOUT_SECONDS"'
 
   post-publish:
-    name: Post-publish
+    name: macOS (${{ needs.plan-runners.outputs.display }}) / Verify
     needs: [meta, publish, plan-runners]
     if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.smoke-asset != '' }}
     runs-on: ${{ needs.plan-runners.outputs.build_label }}

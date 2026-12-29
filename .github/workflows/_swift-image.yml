@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   select:
+    name: Image
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.swift.outputs.image }}

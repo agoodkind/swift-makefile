@@ -106,7 +106,7 @@ enum CIControlPlaneTests {
     try CIRunnerPlan(workflow: workflow).run()
     #expect(runner.calls.isEmpty)
     #expect(
-      runner.output == "run=false\nlabel=ubuntu-latest\ndisplay=skipped\non_pool=false\n"
+      runner.output == "run=false\nlabel=ubuntu-latest\ndisplay=Skipped\non_pool=false\n"
         + "timeout_minutes=60\nsign_release=false\nimport_signing_cert=false\n")
   }
 
@@ -119,7 +119,7 @@ enum CIControlPlaneTests {
     ])
     try CIRunnerPlan(workflow: workflow).run()
     let label = pool ? "pool" : "hosted"
-    let display = pool ? "self-hosted" : "github-hosted"
+    let display = pool ? "Self-hosted" : "GitHub-hosted"
     #expect(
       runner.output == "run=true\nlabel=\(label)\ndisplay=\(display)\non_pool=\(pool)\n"
         + "timeout_minutes=99\nsign_release=true\nimport_signing_cert=true\n")

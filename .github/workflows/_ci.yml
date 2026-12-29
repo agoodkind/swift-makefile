@@ -109,11 +109,12 @@ env:
 
 jobs:
   swift-image:
+    name: Linux
     if: ${{ github.repository == 'agoodkind/swift-makefile' }}
     uses: ./.github/workflows/_swift-image.yml
 
   build-linux-engine:
-    name: Build Linux engine
+    name: Linux
     if: ${{ github.repository == 'agoodkind/swift-makefile' }}
     needs: swift-image
     uses: ./.github/workflows/_linux-engine.yml
@@ -165,7 +166,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci detect-changes'
 
   wait-for-downstack:
-    name: Wait for Downstack CI
+    name: Downstack
     env:
       SWIFT_MK_CI_PROJECT: .
     if: ${{ !cancelled() }}
@@ -197,7 +198,7 @@ jobs:
           SWIFT_MK_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
   route-verify:
-    name: Route Verify Job
+    name: Route
     needs: [changes, wait-for-downstack]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.wait-for-downstack.result == 'success' }}
     runs-on: ubuntu-latest
@@ -246,7 +247,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci plan-runner'
 
   watch-verify-queue:
-    name: Watch Verify Queue
+    name: Self-hosted Timeout
     needs: [route-verify]
     if: ${{ !cancelled() && needs.route-verify.result == 'success' && needs.route-verify.outputs.on_pool == 'true' }}
     runs-on: ubuntu-latest
@@ -277,7 +278,7 @@ jobs:
         run: '"${SWIFT_MK_BIN}" ci watch-pool-queue --pool-label "$POOL_LABEL" --timeout-seconds "$TIMEOUT_SECONDS"'
 
   verify-pool:
-    name: Verify (${{ needs.route-verify.outputs.display }})
+    name: macOS (${{ needs.route-verify.outputs.display }})
     needs: [route-verify]
     if: ${{ !cancelled() && needs.route-verify.result == 'success' }}
     uses: ./.github/workflows/_verify.yml
@@ -317,7 +318,7 @@ jobs:
       LOCAL_POOL_CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
   verify-hosted:
-    name: Verify (github-hosted retry)
+    name: macOS (GitHub-hosted retry)
     needs: [route-verify, verify-pool]
     if: ${{ !cancelled() && needs.route-verify.outputs.on_pool == 'true' && needs.verify-pool.result != 'success' && needs.verify-pool.outputs.failure-kind != 'code' }}
     uses: ./.github/workflows/_verify.yml
