@@ -61,4 +61,5 @@ jobs:
         with:
           xcode-version: latest-stable
       - name: Verify a fresh engine download
-        run: make smoke-fetch
+        # Clear SWIFT_MK_DEV_DIR to download the published release instead of compiling from source.
+        run: make smoke-fetch SWIFT_MK_DEV_DIR=
