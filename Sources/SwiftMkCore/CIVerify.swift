@@ -15,7 +15,7 @@ package struct CIVerify {
     case build = "Build"
     case tests = "Tests"
     case quality = "Quality"
-    case release = "Release dry run"
+    case release = "Release"
   }
 
   private enum Conclusion: String {

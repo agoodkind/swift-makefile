@@ -30,7 +30,9 @@ private func goldenInputs(
   compileWriter: String = "",
   compileRunUnique: String = "",
   isCompileWriter: Bool = false,
-  isRemoteCASConnected: Bool = false
+  isRemoteCASConnected: Bool = false,
+  hasExtraCachePaths: Bool = false,
+  cacheWrite: Bool = true
 ) -> CachePlan.Inputs {
   CachePlan.Inputs(
     profile: profile,
@@ -45,7 +47,9 @@ private func goldenInputs(
     compileWriter: compileWriter,
     compileRunUnique: compileRunUnique,
     isCompileWriter: isCompileWriter,
-    isRemoteCASConnected: isRemoteCASConnected)
+    isRemoteCASConnected: isRemoteCASConnected,
+    hasExtraCachePaths: hasExtraCachePaths,
+    cacheWrite: cacheWrite)
 }
 
 @Test
@@ -91,8 +95,10 @@ func computeSanitizesRawVersionStrings() throws {
 @Test
 func dependenciesProfileEnablesOnlyDependencyCache() throws {
   for profile in ["dependencies", "dependency", "deps", "DEPS"] {
-    let result = try CachePlan.compute(goldenInputs(profile: profile))
+    let result = try CachePlan.compute(
+      goldenInputs(profile: profile, hasExtraCachePaths: true))
     #expect(result.dependencyCacheEnabled, "profile \(profile)")
+    #expect(!result.extraCacheEnabled, "profile \(profile)")
     #expect(!result.buildCacheEnabled, "profile \(profile)")
   }
 }
@@ -100,9 +106,15 @@ func dependenciesProfileEnablesOnlyDependencyCache() throws {
 @Test
 func offProfileDisablesAllCaches() throws {
   for profile in ["off", "none", "false", "0", "OFF"] {
-    let result = try CachePlan.compute(goldenInputs(profile: profile))
+    let result = try CachePlan.compute(
+      goldenInputs(
+        profile: profile, compileWriter: "build", compileRunUnique: "1001-1",
+        isCompileWriter: true, hasExtraCachePaths: true))
     #expect(!result.dependencyCacheEnabled, "profile \(profile)")
+    #expect(!result.ccacheCacheEnabled, "profile \(profile)")
+    #expect(!result.extraCacheEnabled, "profile \(profile)")
     #expect(!result.buildCacheEnabled, "profile \(profile)")
+    #expect(!result.compileCacheEnabled, "profile \(profile)")
   }
 }
 
@@ -136,10 +148,27 @@ func compileCacheRollsForACompilingGate() throws {
       compileWriter: "build",
       compileRunUnique: "1001-1",
       isCompileWriter: true,
-      isRemoteCASConnected: true))
+      isRemoteCASConnected: true,
+      hasExtraCachePaths: true))
   #expect(connected.dependencyCacheEnabled)
+  #expect(connected.ccacheCacheEnabled)
+  #expect(connected.extraCacheEnabled)
   #expect(!connected.buildCacheEnabled)
   #expect(!connected.compileCacheEnabled)
+  #expect(connected.ccacheKey == "\(goldenPrefix)-ccache-2026w25-1001-1")
+  #expect(connected.ccacheRestoreKeys == ["\(goldenPrefix)-ccache-2026w25-"])
+  #expect(connected.extraKey == "\(goldenPrefix)-extra-2026w25-deps-deadbeef-1001-1")
+  #expect(connected.extraRestoreKeys == ["\(goldenPrefix)-extra-2026w25-deps-deadbeef-"])
+
+  let connectedWithoutExtra = try CachePlan.compute(
+    goldenInputs(
+      compileWriter: "build",
+      compileRunUnique: "1001-1",
+      isCompileWriter: true,
+      isRemoteCASConnected: true,
+      hasExtraCachePaths: false))
+  #expect(connectedWithoutExtra.ccacheCacheEnabled)
+  #expect(!connectedWithoutExtra.extraCacheEnabled)
 }
 
 @Test

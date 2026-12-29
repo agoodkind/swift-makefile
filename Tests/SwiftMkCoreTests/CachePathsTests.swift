@@ -41,12 +41,17 @@ func dependencyBucketKeepsLegacyHomeCaches() {
     "/h/.local/share/mise/installs",
     "/h/.local/share/mise/plugins",
     "/h/Library/Caches/org.swift.swiftpm",
-    "/h/Library/Caches/ccache",
-    "/h/Library/Caches/Mozilla.sccache",
-    "/h/.cache/sccache",
     "Tuist/.build",
   ] {
     #expect(resolved.dependency.contains(expected), "missing \(expected)")
+  }
+  for expected in [
+    "/h/Library/Caches/ccache",
+    "/h/Library/Caches/Mozilla.sccache",
+    "/h/.cache/sccache",
+  ] {
+    #expect(resolved.ccache.contains(expected), "missing \(expected)")
+    #expect(!resolved.dependency.contains(expected), "unexpected \(expected) in dependency")
   }
 }
 
@@ -120,10 +125,11 @@ func compilationCacheFallsBackToDerivedDataWhenSharedPathDisabled() {
 }
 
 @Test
-func extraPathsAppendToBuildBucket() {
+func extraPathsLiveInDedicatedExtraBucket() {
   let resolved = CachePaths.resolve(sampleInputs(extraPaths: ["custom/dir", "another/dir"]))
-  #expect(resolved.build.contains("custom/dir"))
-  #expect(resolved.build.contains("another/dir"))
+  #expect(resolved.extra == ["custom/dir", "another/dir"])
+  #expect(!resolved.build.contains("custom/dir"))
+  #expect(!resolved.build.contains("another/dir"))
 }
 
 @Test

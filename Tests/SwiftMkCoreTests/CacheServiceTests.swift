@@ -83,3 +83,19 @@ func verifyGateOwnsTheCompileCache() {
   // save an empty pile over a full one.
   #expect(!CacheService.isCompileWriterGate(""))
 }
+
+@Test
+func resolveCacheWriteWritesOnlyOnDefaultBranchUnlessOverridden() {
+  #expect(
+    CacheService.resolveCacheWrite(
+      explicit: "", ref: "refs/heads/main", defaultBranch: "main"))
+  #expect(
+    !CacheService.resolveCacheWrite(
+      explicit: "", ref: "refs/pull/42/merge", defaultBranch: "main"))
+  #expect(
+    CacheService.resolveCacheWrite(
+      explicit: "true", ref: "refs/heads/agoodkind/safari-app", defaultBranch: "master"))
+  #expect(
+    !CacheService.resolveCacheWrite(
+      explicit: "false", ref: "refs/heads/main", defaultBranch: "main"))
+}

@@ -32,7 +32,7 @@ For ordinary builds, the command runs `make verify`. For a release dry run, the 
 1. The Build stage runs `make verify-build`. A build can skip its own lint pass only when the engine verifies a token from GitHub. The engine checks the signature, issuer, audience and validity period. The repository and run ID must also match. If GitHub cannot issue the token or verification fails, the build runs lint before compiling.
 2. The Tests stage runs `make verify-test`. A project can set `SWIFT_VERIFY_BUILD_CMD` to compile its tests along with the product. A matching `SWIFT_VERIFY_TEST_CMD` can then execute the tests without rebuilding. Each stage uses the project's normal command when the project omits its override.
 3. The Quality stage runs `make verify-quality` against the generated project. It checks formatting, SwiftLint rules, complexity, target membership and the custom Swift checks. It audits dependencies without requiring local signing settings. The separate dead code check needs its own compilation and index.
-4. The Release dry run stage runs when the caller enables `release-dry-run` and the run can use the signing secrets. It builds the release artifacts on the runner that just compiled the project. The release settings control notarization and stapling. A dry run does not publish a release.
+4. The Release stage runs when the caller enables `release-dry-run` and the run can use the signing secrets. It builds the release artifacts on the runner that just compiled the project. The release settings control notarization and stapling. This verification stage never publishes a release.
 
 The caller grants `id-token: write` for GitHub identity verification. With release dry runs enabled, the workflow publishes a commit status for each stage on the pull request head. This requires `statuses: write`. A reporting failure, such as a read-only token on a fork, does not change the stage result.
 
@@ -44,7 +44,7 @@ Fork and Dependabot pull requests skip certificate import and the signed dry run
 
 `swift-mk ci plan-runner` checks the pool broker for available runners. The broker can select the self-hosted pool when it has capacity. A fork, an empty capacity URL, a failed request or an unusable response selects the GitHub-hosted runner.
 
-The `ci-force-hosted` label selects GitHub hosting even if the pull request also has `ci-force-pool`. The pool label can force a self-hosted run only when the fork guard and capacity URL allow it.
+Setting `force-hosted: true` or adding the `ci-force-hosted` pull request label selects GitHub hosting even if the pull request also has `ci-force-pool`. The pool label can force a self-hosted run only when the fork guard and capacity URL allow it.
 
 If the self-hosted attempt does not succeed and the workflow is still active, a separate job retries on GitHub. The aggregate check accepts success from either attempt. A whole-run cancellation stops the retry. A newer push can cancel an older run for that ref.
 

@@ -30,6 +30,10 @@ on:
       cache-version:
         type: string
         required: true
+      cache-write:
+        type: string
+        required: false
+        default: ""
       extra-cache-paths:
         type: string
         required: true
@@ -119,6 +123,7 @@ jobs:
           gate: verify
           cache-profile: ${{ inputs.cache-profile }}
           cache-version: ${{ inputs.cache-version }}
+          cache-write: ${{ inputs.cache-write }}
           extra-cache-paths: ${{ inputs.extra-cache-paths }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
           capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
