@@ -1,0 +1,53 @@
+name: Linux Engine
+
+on:
+  workflow_call:
+    inputs:
+      swift-image:
+        type: string
+        required: true
+      cache-write:
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    container: ${{ inputs.swift-image }}
+    permissions:
+      contents: read
+    env:
+      SWIFT_MK_CI_PROJECT: .
+      XDG_CACHE_HOME: /tmp/swiftpm-cache
+      SWIFT_MK_BUILD_SCRATCH_PATH: /tmp/swift-mk-linux-build
+    steps:
+      - name: Check out the swift-makefile engine
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          fetch-depth: 1
+
+      - name: Configure Git for the container checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Cache Linux SwiftPM build
+        if: ${{ inputs.cache-write }}
+        uses: ./.github/actions/cache-linux-swiftpm
+        with:
+          swift-image: ${{ inputs.swift-image }}
+
+      - name: Restore Linux SwiftPM build
+        if: ${{ !inputs.cache-write }}
+        uses: ./.github/actions/restore-linux-swiftpm
+        with:
+          swift-image: ${{ inputs.swift-image }}
+
+      - name: Build and check the Linux engine
+        uses: ./.github/actions/setup-linux-swift-mk
+        with:
+          engine: install
+
+      - name: Verify the Linux CLI
+        run: '"${SWIFT_MK_BIN}" ci --help'

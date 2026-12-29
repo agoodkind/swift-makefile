@@ -243,19 +243,17 @@ jobs:
       contents: read
     env:
       XDG_CACHE_HOME: /tmp/swiftpm-cache
+      SWIFT_MK_BUILD_SCRATCH_PATH: /tmp/swift-mk-linux-build
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.meta.outputs.source_sha }}
       - name: Configure Git for the container checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Cache SwiftPM dependency resolution
-        uses: actions/cache@v6
+      - name: Cache Linux SwiftPM build
+        uses: ./.github/actions/cache-linux-swiftpm
         with:
-          path: /tmp/swiftpm-cache/org.swift.swiftpm
-          key: swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: |
-            swiftpm-deps-${{ runner.os }}-${{ runner.arch }}-
+          swift-image: ${{ needs.swift-image.outputs.image }}
       - name: Install Make for the archive test
         run: |
           apt-get update
