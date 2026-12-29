@@ -4,6 +4,9 @@
     "enabled": false
   },
   "automerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": true,
   "prConcurrentLimit": 1,
   "prHourlyLimit": 1,
   "enabledManagers": [
@@ -40,6 +43,24 @@
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "tuist/tuist"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "additionalBranchPrefix": "major-"
+    },
+    {
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "automerge": true
     }
   ],
   "$schema": "https://docs.renovatebot.com/renovate-schema.json"
