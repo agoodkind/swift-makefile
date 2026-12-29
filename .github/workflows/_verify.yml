@@ -67,6 +67,10 @@ on:
       local-pool-capacity-url:
         type: string
         required: true
+    outputs:
+      failure-kind:
+        description: Set to code when verification or release stages fail, or infra otherwise.
+        value: ${{ jobs.verify.outputs.failure-kind }}
     secrets:
       APPLE_DEVELOPER_ID_P12_BASE64:
         required: false
@@ -93,6 +97,8 @@ jobs:
     if: ${{ inputs.run == 'true' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      failure-kind: ${{ steps.classify.outputs.kind }}
     permissions:
       contents: read
       statuses: write
@@ -195,6 +201,20 @@ jobs:
           RELEASE_OUTCOME: ${{ steps.release.outcome }}
         run: '"${SWIFT_MK_BIN}" ci finalize-stages'
 
+      - name: Classify failure kind
+        id: classify
+        if: ${{ always() }}
+        shell: bash
+        env:
+          TARGETS_OUTCOME: ${{ steps.targets.outcome }}
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
+        run: |
+          if [[ "$TARGETS_OUTCOME" == "failure" || "$RELEASE_OUTCOME" == "failure" ]]; then
+            printf 'kind=code\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'kind=infra\n' >> "$GITHUB_OUTPUT"
+          fi
+
   publish-skipped:
     name: Report skipped stages
     if: ${{ inputs.run == 'false' }}
@@ -217,7 +237,7 @@ jobs:
         if: ${{ inputs.release-dry-run }}
         uses: ./.swift-makefile/.github/actions/setup-linux-swift-mk
         with:
-          engine: reuse
+          engine: release
       - name: Publish skipped stage statuses
         if: ${{ inputs.release-dry-run }}
         run: '"${SWIFT_MK_BIN}" ci publish-skipped'

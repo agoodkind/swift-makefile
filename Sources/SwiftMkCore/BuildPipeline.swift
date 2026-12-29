@@ -57,6 +57,7 @@ public struct BuildPipeline {
     case .verifyTest:
       return verifyTest()
     case .verifyQuality:
+      guard steps.generate() else { return 1 }
       return steps.quality()
     case .build, .verifyBuild, .release:
       return build(kind)
@@ -111,7 +112,6 @@ public struct BuildPipeline {
   }
 
   private static func verifyQuality() -> Int32 {
-    // The verify build already generated the project in this checkout.
     guard Lint.runLint(context: .current(), stage: .quality) else { return 1 }
     return Lint.runAudit(context: .current()) ? 0 : 1
   }

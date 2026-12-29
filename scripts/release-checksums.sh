@@ -5,14 +5,14 @@ set -Eeuo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/release-common.sh"
 
 usage() {
-    printf 'Usage: %s write <dist-dir> <asset>... | refresh <dist-dir> | verify <dist-dir>\n' "$RELEASE_SCRIPT" >&2
+    printf 'Usage: %s write <dist-dir> <asset>... | append <dist-dir> <asset>... | refresh <dist-dir> | verify <dist-dir>\n' "$RELEASE_SCRIPT" >&2
     exit 2
 }
 
 check_mode() {
     local mode="$1" count="$2"
     case "$mode" in
-        write)
+        write|append)
             if (( count == 0 )); then
                 usage
             fi
@@ -40,12 +40,15 @@ main() {
     shift 2
     check_mode "$mode" "$#"
     cd "$directory"
-    ASSETS=("$@")
-    if [[ "$mode" != write && ! -f "$CHECKSUMS_FILE" ]]; then
+    if [[ "$mode" == write ]]; then
+        ASSETS=("$@")
+    elif [[ "$mode" == append ]]; then
+        read_assets "$CHECKSUMS_FILE"
+        ASSETS+=("$@")
+    elif [[ ! -f "$CHECKSUMS_FILE" ]]; then
         printf 'release-checksums: skipping %s because %s lacks %s.\n' "$mode" "$directory" "$CHECKSUMS_FILE"
         return
-    fi
-    if [[ "$mode" != write ]]; then
+    else
         read_assets "$CHECKSUMS_FILE"
     fi
 

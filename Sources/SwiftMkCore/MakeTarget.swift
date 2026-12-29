@@ -104,7 +104,7 @@ public enum MakeTarget {
     case "generate":
       return BuildSettings.prepare(target) && Lint.generate() ? 0 : 1
     case "verify":
-      for kind in [BuildPipeline.Kind.verifyBuild, .verifyTest, .verifyQuality] {
+      for kind in [BuildPipeline.Kind.verifyQuality, .verifyBuild, .verifyTest] {
         let status = pipeline.run(kind)
         if status != 0 { return status }
       }

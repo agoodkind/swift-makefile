@@ -79,7 +79,7 @@ enum CIExecutionTests {
     let make = runner.calls.filter { $0.executable == "make" }
     #expect(
       make.compactMap(\.arguments.first) == [
-        "ci-provision", "verify-build", "verify-test", "verify-quality",
+        "ci-provision", "verify-quality", "verify-build", "verify-test",
       ])
     let setup = try #require(make.first)
     #expect(setup.arguments.contains("CODE_SIGN_KEYCHAIN=/Keychains/Test Runner"))
@@ -88,7 +88,7 @@ enum CIExecutionTests {
       #expect(setup.environment[key] == workflow.environment[key])
       #expect(runner.calls.dropFirst().allSatisfy { $0.environment[key] == nil })
     }
-    #expect(try String(contentsOf: runner.state, encoding: .utf8) == "Build\nTests\nQuality\n")
+    #expect(try String(contentsOf: runner.state, encoding: .utf8) == "Quality\nBuild\nTests\n")
     #expect(
       runner.calls.filter { $0.executable == "gh" }.allSatisfy { command in
         command.arguments.contains("repos/owner/example/statuses/head")
@@ -104,20 +104,21 @@ enum CIExecutionTests {
   }
 
   @Test
-  static func failedTestStopsQualityAndFinalizesPendingStages() throws {
+  static func failedQualityStopsBuildAndFinalizesPendingStages() throws {
     let runner = try fixture()
     defer { removeTemporary(runner.directory.path) }
-    runner.failure = "verify-test"
+    runner.failure = "verify-quality"
     let workflow = runner.workflow(["TARGETS_OUTCOME": "failure"])
     #expect(throws: CIWorkflowSupport.Failure.self) { try CIVerify(workflow: workflow).run() }
-    #expect(!runner.calls.contains { $0.arguments.contains("verify-quality") })
-    #expect(try String(contentsOf: runner.state, encoding: .utf8) == "Build\n")
+    #expect(!runner.calls.contains { $0.arguments.contains("verify-build") })
+    #expect(!runner.calls.contains { $0.arguments.contains("verify-test") })
+    #expect(try String(contentsOf: runner.state, encoding: .utf8) == "")
     try CIVerify(workflow: workflow).finalize()
     #expect(
       runner.statuses == [
-        "context=Build state=success description=success",
-        "context=Tests state=failure description=failure",
-        "context=Quality state=error description=cancelled",
+        "context=Quality state=failure description=failure",
+        "context=Build state=error description=cancelled",
+        "context=Tests state=error description=cancelled",
         "context=Release state=error description=cancelled",
       ])
   }
@@ -139,7 +140,7 @@ enum CIExecutionTests {
     let runner = Runner()
     runner.failure = "api"
     try CIVerify(workflow: runner.workflow()).publishSkipped()
-    let names = ["Build", "Tests", "Quality", "Release"]
+    let names = ["Quality", "Build", "Tests", "Release"]
     #expect(runner.statuses == names.map { "context=\($0) state=success description=skipped" })
     #expect(!runner.log.contains("fixture-key"))
   }

@@ -12,9 +12,9 @@ import Foundation
 
 package struct CIVerify {
   private enum Stage: String, CaseIterable {
+    case quality = "Quality"
     case build = "Build"
     case tests = "Tests"
-    case quality = "Quality"
     case release = "Release"
   }
 
@@ -55,7 +55,7 @@ package struct CIVerify {
     let endpoint = try statusEndpoint()
     let path = try workflow.require("STAGE_STATE_FILE")
     let stages: [(Stage, String)] = [
-      (.build, "verify-build"), (.tests, "verify-test"), (.quality, "verify-quality"),
+      (.quality, "verify-quality"), (.build, "verify-build"), (.tests, "verify-test"),
     ]
     for (stage, target) in stages {
       try workflow.make(target: target)
@@ -71,7 +71,7 @@ package struct CIVerify {
     var result: Conclusion =
       workflow.value("TARGETS_OUTCOME") == "cancelled" ? .cancelled : .failure
     for stage in Stage.allCases where !completed.contains(stage.rawValue) {
-      if stage == .release, completed.contains(Stage.quality.rawValue) {
+      if stage == .release, completed.contains(Stage.tests.rawValue) {
         result = releaseConclusion()
       }
       publish(stage, result, endpoint: endpoint)

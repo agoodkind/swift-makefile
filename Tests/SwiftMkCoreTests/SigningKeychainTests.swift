@@ -15,27 +15,70 @@
   // MARK: - SigningKeychainTests
 
   enum SigningKeychainTests {
+    private static func runFixtureTool(
+      _ executable: String,
+      _ arguments: [String],
+      environment: [String: String] = [:],
+      redacting secrets: [String] = []
+    ) throws {
+      let result = Shell.run(executable, arguments, environment: environment)
+      var output = result.combined
+      for secret in secrets where !secret.isEmpty {
+        output = output.replacingOccurrences(of: secret, with: "[redacted]")
+      }
+      try #require(result.status == 0, "\(executable) exited \(result.status): \(output)")
+    }
+
     @Test
     static func selectsAnExactNameInATwoIdentityArchive() throws {
       let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
         "swift-mk signing " + UUID().uuidString, isDirectory: true)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       defer { removeTemporary(directory.path) }
+      let keychain = directory.appendingPathComponent("fixture.keychain-db")
+      let keychainPhrase = UUID().uuidString
       let archive = directory.appendingPathComponent("identities.p12")
       let phrase = UUID().uuidString
       let names = ["Swift Test", "Swift Test Release"]
+      let secrets = [phrase, keychainPhrase]
+      try runFixtureTool(
+        "/usr/bin/security", ["create-keychain", "-p", keychainPhrase, keychain.path],
+        redacting: secrets)
+      defer { _ = Shell.run("/usr/bin/security", ["delete-keychain", keychain.path]) }
+      try runFixtureTool(
+        "/usr/bin/security", ["unlock-keychain", "-p", keychainPhrase, keychain.path],
+        redacting: secrets)
       for (index, name) in names.enumerated() {
-        let result = Shell.run(
-          "/usr/bin/keytool",
+        let key = directory.appendingPathComponent("identity-\(index).key")
+        let cert = directory.appendingPathComponent("identity-\(index).crt")
+        let single = directory.appendingPathComponent("identity-\(index).p12")
+        try runFixtureTool(
+          "/usr/bin/openssl",
           [
-            "-J-Dkeystore.pkcs12.legacy", "-genkeypair", "-noprompt", "-storetype", "PKCS12",
-            "-keystore", archive.path, "-alias", "test-\(index)", "-keyalg", "RSA",
-            "-dname", "CN=" + name, "-ext", "EKU=codeSigning", "-storepass:env", "FIXTURE_PASS",
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", key.path, "-out", cert.path, "-days", "1", "-subj", "/CN=" + name,
           ],
-          environment: ["FIXTURE_PASS": phrase])
-        let output = result.combined.replacingOccurrences(of: phrase, with: "[redacted]")
-        try #require(result.status == 0, "keytool exited \(result.status): \(output)")
+          redacting: secrets)
+        try runFixtureTool(
+          "/usr/bin/openssl",
+          [
+            "pkcs12", "-export", "-inkey", key.path, "-in", cert.path,
+            "-out", single.path, "-passout", "env:FIXTURE_PASS",
+          ],
+          environment: ["FIXTURE_PASS": phrase],
+          redacting: secrets)
+        try runFixtureTool(
+          "/usr/bin/security",
+          ["import", single.path, "-k", keychain.path, "-P", phrase, "-A"],
+          redacting: secrets)
       }
+      try runFixtureTool(
+        "/usr/bin/security",
+        [
+          "export", "-k", keychain.path, "-t", "identities", "-f", "pkcs12",
+          "-P", phrase, "-o", archive.path,
+        ],
+        redacting: secrets)
 
       let data = try Data(contentsOf: archive)
       let identities = try SigningKeychain.identities(data: data, archivePhrase: phrase)
