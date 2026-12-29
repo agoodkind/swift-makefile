@@ -218,3 +218,51 @@ func githubOutputDelimiterAvoidsCollisionWithValues() {
   let expectedBlock = "build-paths<<CACHE_PATHS_EOF\nCACHE_PATHS\nreal/path\nCACHE_PATHS_EOF\n"
   #expect(output.contains(expectedBlock))
 }
+
+@Test
+func githubOutputAndEnvRewriteHomePrefixToTilde() {
+  let plan = CachePlan.Result(
+    dependencyCacheEnabled: true,
+    buildCacheEnabled: true,
+    compileCacheEnabled: true,
+    dependencyKey: "dk",
+    dependencyRestoreKeys: [],
+    buildKey: "bk",
+    buildRestoreKeys: [],
+    compileKey: "ck",
+    compileRestoreKeys: [],
+    ccacheCacheEnabled: true,
+    extraCacheEnabled: true,
+    cacheWrite: true,
+    ccacheKey: "cck",
+    ccacheRestoreKeys: [],
+    extraKey: "ek",
+    extraRestoreKeys: [])
+  let paths = CachePaths.Resolved(
+    dependency: ["/Users/admin/Library/Caches/org.swift.swiftpm"],
+    build: [".derived-data"],
+    compile: ["/Users/admin/Library/Caches/swift-mk/CompilationCache"],
+    ccache: ["/Users/admin/Library/Caches/ccache"],
+    extra: ["/Users/admin/extra-cache", ".build/arm64-apple-macosx"])
+  let output = CacheOutput.githubOutput(plan: plan, paths: paths, home: "/Users/admin")
+  let environment = CacheOutput.githubEnv(plan: plan, paths: paths, home: "/Users/admin")
+
+  #expect(
+    output.contains("ccache-paths<<CACHE_PATHS\n~/Library/Caches/ccache\nCACHE_PATHS\n"))
+  #expect(
+    output.contains(
+      "extra-paths<<CACHE_PATHS\n~/extra-cache\n.build/arm64-apple-macosx\nCACHE_PATHS\n"))
+  #expect(
+    environment.contains("SWIFT_MK_CACHE_WRITE=true\n"))
+  #expect(
+    environment.contains("SWIFT_MK_CACHE_CCACHE_ENABLED=true\n"))
+  #expect(
+    environment.contains("SWIFT_MK_CACHE_EXTRA_ENABLED=true\n"))
+  #expect(
+    environment.contains(
+      "SWIFT_MK_CACHE_CCACHE_PATHS<<CACHE_PATHS\n~/Library/Caches/ccache\nCACHE_PATHS\n"))
+  #expect(
+    environment.contains(
+      "SWIFT_MK_CACHE_EXTRA_PATHS<<CACHE_PATHS\n~/extra-cache\n.build/arm64-apple-macosx\nCACHE_PATHS\n"
+    ))
+}
