@@ -81,6 +81,33 @@ enum BuildPipelineTests {
     #expect(recording.events == ["generate", "quality"])
   }
 
+  @Test
+  static func prepareWithoutRequiredSettingsResolvesGenerateCommand() {
+    TestGlobalLock.withLock {
+      let keys = [
+        "SWIFT_MK_REQUIRED_SETTINGS", "DEVELOPMENT_TEAM", "SWIFT_XCODE_GENERATOR",
+        "SWIFT_XCODE_SCHEME", "SWIFT_XCODE_WORKSPACE", "SWIFT_GENERATE_CMD", "SWIFT_MK_BIN",
+      ]
+      let saved = Dictionary(
+        uniqueKeysWithValues: keys.map { ($0, ProcessInfo.processInfo.environment[$0]) })
+      defer {
+        for (key, value) in saved {
+          if let value { setenv(key, value, 1) } else { unsetenv(key) }
+        }
+      }
+      setenv("SWIFT_MK_REQUIRED_SETTINGS", "DEVELOPMENT_TEAM", 1)
+      unsetenv("DEVELOPMENT_TEAM")
+      setenv("SWIFT_XCODE_GENERATOR", "tuist", 1)
+      setenv("SWIFT_XCODE_SCHEME", "SampleApp", 1)
+      setenv("SWIFT_XCODE_WORKSPACE", "SampleApp.xcworkspace", 1)
+      unsetenv("SWIFT_GENERATE_CMD")
+      setenv("SWIFT_MK_BIN", "/tmp/swift-mk", 1)
+
+      #expect(BuildSettings.prepare("generate", requireSettings: false))
+      #expect(Env.get("SWIFT_GENERATE_CMD").contains("toolchain generate --generator 'tuist'"))
+    }
+  }
+
   private final class Recording {
     var events: [String] = []
 

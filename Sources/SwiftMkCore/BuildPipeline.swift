@@ -20,7 +20,7 @@ public struct BuildPipeline {
   }
 
   struct Steps {
-    var settings: (String) -> Bool = BuildSettings.prepare
+    var settings: (String) -> Bool = { BuildSettings.prepare($0) }
     var generate: () -> Bool = Lint.generate
     var configureSigning: () -> Bool = PipelineSigning.configure
     var verifiedRun: () -> Bool = {
