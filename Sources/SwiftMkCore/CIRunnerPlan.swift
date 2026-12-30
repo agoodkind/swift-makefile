@@ -100,7 +100,7 @@ package struct CIRunnerPlan {
       "--data-urlencode", "repo=\(repo)", "--data-urlencode", "run_id=\(runID)",
     ]
     var input: String?
-    if let token = workflow.value("CAPACITY_TOKEN") ?? workflow.value("LOCAL_POOL_CAPACITY_TOKEN") {
+    if let token = workflow.value("CAPACITY_TOKEN") {
       arguments += ["--header", "@-"]
       input = "Authorization: Bearer \(token)\n"
     }

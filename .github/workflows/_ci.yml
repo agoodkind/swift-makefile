@@ -100,8 +100,6 @@ on:
         required: false
       CAS_AUTH_TOKEN:
         required: false
-      LOCAL_POOL_CAPACITY_TOKEN:
-        required: false
 
 env:
   SWIFT_MK_CI_PROJECT: ${{ inputs.project-directory }}
@@ -236,7 +234,7 @@ jobs:
           HOSTED_LABEL: ${{ inputs.runner }}
           POOL_LABEL: ${{ inputs.local-pool-label }}
           CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
-          CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          CAPACITY_TOKEN: ${{ secrets.CAS_AUTH_TOKEN }}
           IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           FORCE_HOSTED: ${{ inputs.force-hosted || contains(github.event.pull_request.labels.*.name, 'ci-force-hosted') }}
           FORCE_POOL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-pool') }}
@@ -315,7 +313,6 @@ jobs:
       APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
       APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
       CAS_AUTH_TOKEN: ${{ secrets.CAS_AUTH_TOKEN }}
-      LOCAL_POOL_CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
 
   verify-hosted:
     name: macOS (GitHub-hosted retry)
