@@ -7,6 +7,11 @@
 //
 
 import Foundation
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
 
 // MARK: - SwiftPM Compile Cache
 
@@ -76,6 +81,15 @@ extension SwiftPM {
         "-Xswiftc", "-scanner-prefix-map-sdk", "-Xswiftc", "/^sdk",
         "-Xswiftc", "-scanner-prefix-map-toolchain", "-Xswiftc", "/^toolchain",
       ])
+      for mapping in swiftPrefixMaps(packagePath: packagePath, environment: environment) {
+        if let eq = mapping.firstIndex(of: "=") {
+          let oldPath = String(mapping[..<eq])
+          let replacement = String(mapping[mapping.index(after: eq)...])
+          flags.append(contentsOf: [
+            "-Xswiftc", "-scanner-prefix-map-paths", "-Xswiftc", oldPath, "-Xswiftc", replacement,
+          ])
+        }
+      }
     #endif
     flags.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job"])
     if Env.get("SWIFT_MK_SWIFTPM_CXX_COMPILE_CACHE_ENABLED", in: environment) == "YES" {
@@ -200,8 +214,39 @@ extension SwiftPM {
     return candidate
   }
 
-  private static func cxxPrefixMaps(
+  /// Prefix maps for Swift CAS scanning. Remaps only `.build` and `~/Library/Caches`
+  /// (plus any custom maps) so `#filePath` in package sources and tests stays real on disk.
+  static func swiftPrefixMaps(
     packagePath: String?,
+    environment: [String: String]
+  ) -> [String] {
+    let rawRoot = packagePath ?? FileManager.default.currentDirectoryPath
+    let buildRoot = (rawRoot as NSString).appendingPathComponent(".build")
+    let rawHome =
+      Env.get("HOME", in: environment) ?? FileManager.default.homeDirectoryForCurrentUser.path
+    var extras: [(String, String)] = [(buildRoot, "/^build")]
+    if !rawHome.isEmpty, rawHome != "/" {
+      extras.append(((rawHome as NSString).appendingPathComponent("Library/Caches"), "/^caches"))
+    }
+    return buildPrefixMaps(extras: extras, environment: environment)
+  }
+
+  static func cxxPrefixMaps(
+    packagePath: String?,
+    environment: [String: String]
+  ) -> [String] {
+    let rawRoot = packagePath ?? FileManager.default.currentDirectoryPath
+    let rawHome =
+      Env.get("HOME", in: environment) ?? FileManager.default.homeDirectoryForCurrentUser.path
+    var extras: [(String, String)] = [(rawRoot, "/^src")]
+    if !rawHome.isEmpty, rawHome != "/" {
+      extras.append((rawHome, "/^home"))
+    }
+    return buildPrefixMaps(extras: extras, environment: environment)
+  }
+
+  private static func buildPrefixMaps(
+    extras: [(String, String)],
     environment: [String: String]
   ) -> [String] {
     var mappings: [String] = []
@@ -215,7 +260,12 @@ extension SwiftPM {
       }
       let standardized = URL(fileURLWithPath: trimmedOld).standardizedFileURL.path
       let resolved = URL(fileURLWithPath: standardized).resolvingSymlinksInPath().path
-      for candidate in [standardized, resolved] {
+      var candidates = [standardized, resolved]
+      if let real = realpath(standardized, nil) {
+        candidates.append(String(cString: real))
+        free(real)
+      }
+      for candidate in candidates {
         let entry = "\(candidate)=\(trimmedReplacement)"
         if seen.insert(entry).inserted {
           mappings.append(entry)
@@ -234,8 +284,9 @@ extension SwiftPM {
       appendMapping(oldPath: oldPath, replacement: replacement)
     }
 
-    let rawRoot = packagePath ?? FileManager.default.currentDirectoryPath
-    appendMapping(oldPath: rawRoot, replacement: "/^src")
+    for (oldPath, replacement) in extras {
+      appendMapping(oldPath: oldPath, replacement: replacement)
+    }
     return mappings
   }
 

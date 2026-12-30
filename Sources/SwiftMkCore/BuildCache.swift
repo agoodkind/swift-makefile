@@ -23,7 +23,9 @@ struct BuildCache {
   var environment: [String: String] {
     guard name == "ccache" else { return [:] }
     return [
+      "CCACHE_BASEDIR": Env.get("CCACHE_BASEDIR", FileManager.default.currentDirectoryPath),
       "CCACHE_DEPEND": Env.get("CCACHE_DEPEND", "1"),
+      "CCACHE_NOHASHDIR": Env.get("CCACHE_NOHASHDIR", "1"),
       "CCACHE_SLOPPINESS": Env.get("CCACHE_SLOPPINESS", "modules"),
     ]
   }

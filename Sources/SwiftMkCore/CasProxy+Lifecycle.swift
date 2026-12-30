@@ -307,10 +307,13 @@ extension CasProxy {
     }
   }
 
-  private static func resolvedSocketPath(environment: [String: String]) -> String {
+  static func resolvedSocketPath(environment: [String: String]) -> String {
     let explicitSocket = envValue("SWIFT_MK_CAS_SOCKET_PATH", in: environment)
     if !explicitSocket.isEmpty {
       return explicitSocket
+    }
+    if envValue("GITHUB_ACTIONS", in: environment) == "true" {
+      return "/tmp/swift-mk-cas.sock"
     }
     let runID = envValue("GITHUB_RUN_ID", in: environment, default: "local")
     let attempt = envValue("GITHUB_RUN_ATTEMPT", in: environment, default: "1")

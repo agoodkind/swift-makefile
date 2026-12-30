@@ -63,4 +63,14 @@ enum BuildCacheTests {
   static func skipsMissingTools(_ name: String) {
     #expect(BuildCache.resolve(selection: name) { _ in nil } == nil)
   }
+
+  @Test
+  static func ccacheEnvironmentSetsPortableBaseDirAndNoHashDir() {
+    let cache = BuildCache(path: "/opt/homebrew/bin/ccache")
+    let env = cache.environment
+    #expect(env["CCACHE_BASEDIR"] == FileManager.default.currentDirectoryPath)
+    #expect(env["CCACHE_NOHASHDIR"] == "1")
+    #expect(env["CCACHE_DEPEND"] == "1")
+    #expect(env["CCACHE_SLOPPINESS"] == "modules")
+  }
 }
