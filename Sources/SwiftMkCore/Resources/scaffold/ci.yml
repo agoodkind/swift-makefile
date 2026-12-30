@@ -16,5 +16,6 @@ permissions:
 
 jobs:
   swift:
+    name: Swift
     uses: agoodkind/swift-makefile/.github/workflows/_ci.yml@main
 [[DIRECTORY]]    secrets: inherit

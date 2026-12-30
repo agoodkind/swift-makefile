@@ -52,12 +52,12 @@ package struct CIRunnerPlan {
       throw CIWorkflowSupport.Failure("Set the runner timeout to a positive number of minutes.")
     }
     var label = "ubuntu-latest"
-    var display = "skipped"
+    var display = "Skipped"
     var pool = false
     if run {
       pool = try usePool()
       label = try workflow.require(pool ? "POOL_LABEL" : "HOSTED_LABEL")
-      display = pool ? "self-hosted" : "github-hosted"
+      display = pool ? "Self-hosted" : "GitHub-hosted"
     }
     try workflow.write([
       ("run", String(run)), ("label", label), ("display", display), ("on_pool", String(pool)),

@@ -93,7 +93,7 @@ env:
 
 jobs:
   verify:
-    name: Run verification
+    name: Run
     if: ${{ inputs.run == 'true' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -230,7 +230,7 @@ jobs:
           fi
 
   publish-skipped:
-    name: Report skipped stages
+    name: Skip
     if: ${{ inputs.run == 'false' }}
     runs-on: ubuntu-latest
     permissions:
