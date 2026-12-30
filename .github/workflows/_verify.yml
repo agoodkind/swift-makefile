@@ -84,8 +84,6 @@ on:
         required: false
       CAS_AUTH_TOKEN:
         required: false
-      LOCAL_POOL_CAPACITY_TOKEN:
-        required: false
 
 env:
   GH_TOKEN: ${{ github.token }}
@@ -132,7 +130,7 @@ jobs:
           cache-write: ${{ inputs.cache-write }}
           extra-cache-paths: ${{ inputs.extra-cache-paths }}
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN }}
 
       - name: Install Homebrew packages
         if: ${{ inputs.brew-packages != '' }}

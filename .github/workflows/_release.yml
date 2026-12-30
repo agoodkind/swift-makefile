@@ -107,8 +107,6 @@ on:
         required: false
       CAS_AUTH_TOKEN:
         required: false
-      LOCAL_POOL_CAPACITY_TOKEN:
-        required: false
 
 env:
   SWIFT_MK_CI_PROJECT: ${{ inputs.project-directory }}
@@ -192,7 +190,7 @@ jobs:
           HOSTED_LABEL: ${{ inputs.runner }}
           POOL_LABEL: ${{ inputs.local-pool-label }}
           CAPACITY_URL: ${{ inputs.local-pool-capacity-url }}
-          CAPACITY_TOKEN: ${{ secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          CAPACITY_TOKEN: ${{ secrets.CAS_AUTH_TOKEN }}
           IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           FORCE_HOSTED: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-hosted') }}
           FORCE_POOL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-force-pool') }}
@@ -342,7 +340,7 @@ jobs:
           install-lint-tools: "false"
           gate: release-build
           local-pool-capacity-url: ${{ inputs.local-pool-capacity-url }}
-          capacity-token: ${{ secrets.CAS_AUTH_TOKEN || secrets.LOCAL_POOL_CAPACITY_TOKEN }}
+          capacity-token: ${{ secrets.CAS_AUTH_TOKEN }}
           cache-profile: ${{ inputs.cache-profile }}
           cache-version: ${{ inputs.cache-version }}
           extra-cache-paths: ${{ inputs.extra-cache-paths }}

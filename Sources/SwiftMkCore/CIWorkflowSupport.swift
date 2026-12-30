@@ -151,7 +151,7 @@ struct CIWorkflowSupport {
   private static let sensitiveKeys =
     appStoreKeys + githubKeys + [
       "APPLE_DEVELOPER_ID_P12_BASE64", "APPLE_DEVELOPER_ID_P12_PASSWORD",
-      "CAPACITY_TOKEN", "LOCAL_POOL_CAPACITY_TOKEN", "CAS_AUTH_TOKEN",
+      "CAPACITY_TOKEN", "CAS_AUTH_TOKEN",
     ]
 
   private func childEnvironment(_ executable: String, _ arguments: [String]) -> [String: String] {
