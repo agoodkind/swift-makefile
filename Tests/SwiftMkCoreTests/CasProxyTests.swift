@@ -480,4 +480,24 @@ extension CasProxyTests {
       #expect(exported.isEmpty)
     }
   }
+
+  @Test
+  static func resolvedSocketPathIsDeterministicOnGitHubActions() {
+    let ciPath = CasProxy.resolvedSocketPath(environment: [
+      "GITHUB_ACTIONS": "true",
+      "GITHUB_RUN_ID": "123456",
+      "GITHUB_RUN_ATTEMPT": "2",
+    ])
+    #expect(ciPath == "/tmp/swift-mk-cas.sock")
+
+    let explicitPath = CasProxy.resolvedSocketPath(environment: [
+      "GITHUB_ACTIONS": "true",
+      "SWIFT_MK_CAS_SOCKET_PATH": "/tmp/custom.sock",
+    ])
+    #expect(explicitPath == "/tmp/custom.sock")
+
+    let localPath = CasProxy.resolvedSocketPath(environment: [:])
+    #expect(localPath.hasPrefix("/tmp/swift-mk-cas-local-1-"))
+    #expect(localPath.hasSuffix(".sock"))
+  }
 }

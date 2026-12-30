@@ -106,6 +106,15 @@ enum SwiftPMTests {
         "-Xswiftc", "-scanner-prefix-map-toolchain",
         "-Xswiftc", "/^toolchain",
       ])
+      for mapping in SwiftPM.swiftPrefixMaps(packagePath: nil, environment: [:]) {
+        if let eq = mapping.firstIndex(of: "=") {
+          let oldPath = String(mapping[..<eq])
+          let replacement = String(mapping[mapping.index(after: eq)...])
+          expected.append(contentsOf: [
+            "-Xswiftc", "-scanner-prefix-map-paths", "-Xswiftc", oldPath, "-Xswiftc", replacement,
+          ])
+        }
+      }
     #endif
     expected.append(contentsOf: ["-Xswiftc", "-Rcache-compile-job", "--build-system", "native"])
     let suffix = Array(args.suffix(expected.count))
@@ -140,13 +149,24 @@ enum SwiftPMTests {
     let request = SwiftPM.Request(
       packagePath: "/var/work/pkg",
       environment: [
-        "SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS": "/var/work/pkg/sub=/^sub"
+        "HOME": "/var/home/runner",
+        "SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS": "/var/work/pkg/sub=/^sub",
       ])
     let args = SwiftPM.cacheArguments(for: request)
     #expect(args.contains("-fdepscan=inline"))
     #if os(macOS)
       #expect(args.contains("-fdepscan-prefix-map-sdk=/^sdk"))
       #expect(args.contains("-fdepscan-prefix-map-toolchain=/^toolchain"))
+      #expect(args.contains("-scanner-prefix-map-paths"))
+      #expect(args.contains("/^sub"))
+      #expect(args.contains("/^build"))
+      #expect(args.contains("/^caches"))
+      #expect(
+        !args.contains("/^src"),
+        "Swift prefix maps must not rewrite package root #filePath")
+      #expect(
+        !args.contains("/^home"),
+        "Swift prefix maps must not rewrite HOME checkout #filePath")
     #else
       #expect(!args.contains("-fdepscan-prefix-map-sdk=/^sdk"))
       #expect(!args.contains("-fdepscan-prefix-map-toolchain=/^toolchain"))
@@ -157,10 +177,15 @@ enum SwiftPMTests {
 
     let customIndex = args.firstIndex(of: "-fdepscan-prefix-map=/var/work/pkg/sub=/^sub")
     let rootIndex = args.firstIndex(of: "-fdepscan-prefix-map=/var/work/pkg=/^src")
+    let homeIndex = args.firstIndex(of: "-fdepscan-prefix-map=/var/home/runner=/^home")
     #expect(customIndex != nil)
     #expect(rootIndex != nil)
+    #expect(homeIndex != nil)
     if let customIndex, let rootIndex {
       #expect(customIndex < rootIndex, "custom subdirectory map must precede package root map")
+    }
+    if let rootIndex, let homeIndex {
+      #expect(rootIndex < homeIndex, "package root map must precede home map")
     }
   }
 
@@ -417,4 +442,64 @@ extension SwiftPMTests {
       #expect(!missingDylibArgs.contains("-cas-plugin-path"))
     }
   }
+
+  #if os(macOS)
+    @Test
+    static func crossDirectorySwiftPMBuildHitsSharedCAS() throws {
+      let manager = FileManager.default
+      let root = manager.temporaryDirectory.appendingPathComponent(
+        "swiftpm-cas-cross-dir-\(UUID().uuidString)", isDirectory: true)
+      defer { try? manager.removeItem(at: root) }
+
+      let casDir = root.appendingPathComponent("cas", isDirectory: true)
+      let dirA = root.appendingPathComponent("runner-admin/pkg", isDirectory: true)
+      let dirB = root.appendingPathComponent("runner-hosted/pkg", isDirectory: true)
+      let manifest = """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(
+          name: "CrossDirDemo",
+          targets: [.target(name: "CrossDirDemo")]
+        )
+        """
+      let source = "public func answer() -> Int { 42 }\n"
+
+      for dir in [dirA, dirB] {
+        let srcDir = dir.appendingPathComponent("Sources/CrossDirDemo", isDirectory: true)
+        try manager.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try manifest.write(
+          to: dir.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        try source.write(
+          to: srcDir.appendingPathComponent("Demo.swift"), atomically: true, encoding: .utf8)
+      }
+
+      let envA: [String: String] = [
+        "SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED": "YES",
+        "SWIFT_MK_SWIFTPM_CACHE_PATH": casDir.path,
+        "SWIFT_MK_CAS_REMOTE_SERVICE_PATH": "",
+        "SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS": "\(dirA.path)=/^custom",
+      ]
+      let argsA =
+        ["build", "--package-path", dirA.path]
+        + SwiftPM.cacheArguments(for: SwiftPM.Request(packagePath: dirA.path, environment: envA))
+      let first = Shell.run("swift", argsA)
+      #expect(first.status == 0, "first build failed: \(first.stdout)\n\(first.stderr)")
+
+      let envB: [String: String] = [
+        "SWIFT_MK_SWIFTPM_COMPILE_CACHE_ENABLED": "YES",
+        "SWIFT_MK_SWIFTPM_CACHE_PATH": casDir.path,
+        "SWIFT_MK_CAS_REMOTE_SERVICE_PATH": "",
+        "SWIFT_MK_SWIFTPM_CXX_PREFIX_MAPS": "\(dirB.path)=/^custom",
+      ]
+      let argsB =
+        ["build", "--package-path", dirB.path]
+        + SwiftPM.cacheArguments(for: SwiftPM.Request(packagePath: dirB.path, environment: envB))
+      let second = Shell.run("swift", argsB)
+      #expect(second.status == 0, "second build failed: \(second.stdout)\n\(second.stderr)")
+      let combined = second.stdout + "\n" + second.stderr
+      #expect(
+        combined.contains("cache hit for input file"),
+        "expected cross-directory CAS hit, got:\n\(combined)")
+    }
+  #endif
 }
