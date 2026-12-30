@@ -86,8 +86,8 @@ public enum BuildSettings {
   private static let derivedData = "SWIFT_MK_DERIVED_DATA"
   private static let binary = "SWIFT_MK_BIN"
 
-  static func prepare(_ target: String) -> Bool {
-    guard RequiredSettings.check(command: target) else { return false }
+  static func prepare(_ target: String, requireSettings: Bool = true) -> Bool {
+    if requireSettings, !RequiredSettings.check(command: target) { return false }
     Output.debug("make: resolving the toolchain and project settings for \(target)")
     let environment = ProcessInfo.processInfo.environment
     let settings = resolve(environment: environment, toolchain: .detect())

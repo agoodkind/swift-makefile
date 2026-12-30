@@ -121,6 +121,11 @@ extension Lint {
     if Env.get("SWIFT_MK_GENERATED") == "1" {
       return true
     }
+    if Env.get("SWIFT_GENERATE_CMD").isEmpty,
+      !BuildSettings.prepare("generate", requireSettings: false)
+    {
+      return false
+    }
     let command = Env.get("SWIFT_GENERATE_CMD")
     guard !command.isEmpty else {
       return true
