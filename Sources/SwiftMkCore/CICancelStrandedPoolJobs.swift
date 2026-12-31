@@ -41,7 +41,7 @@ package struct CICancelStrandedPoolJobs {
 
   private let workflow: CIWorkflowSupport
 
-  package init() { workflow = CIWorkflowSupport() }
+  package init() { self.init(workflow: CIWorkflowSupport()) }
   init(workflow: CIWorkflowSupport) { self.workflow = workflow }
 
   package func run(poolLabel: String, stuckThresholdSeconds: Int) throws {
