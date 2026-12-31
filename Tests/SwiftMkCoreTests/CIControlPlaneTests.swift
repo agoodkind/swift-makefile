@@ -173,6 +173,22 @@ enum CIControlPlaneTests {
     }
   }
 
+  @Test
+  static func reportsQueueAgeAtEachPollUntilTheJobStarts() throws {
+    let runner = Runner()
+    let queued = #"{"labels":["POOL"],"status":"queued","created_at":"2026-12-28T00:00:00Z"}"#
+    runner.reply(#"[{"jobs":[]}]"#)
+    runner.reply(#"[{"jobs":[\#(queued)]}]"#)
+    runner.reply(#"[{"jobs":[\#(queued)]}]"#)
+    runner.reply(#"[{"jobs":[{"labels":["pool"],"status":"in_progress"}]}]"#)
+    try CIWatchQueue(workflow: runner.workflow()).run(poolLabel: "pool", timeoutSeconds: 60)
+    #expect(runner.logs.contains("GitHub has not listed a job for pool after 0s."))
+    #expect(runner.logs.contains("The oldest job has waited 15s. It times out in 45s."))
+    #expect(runner.logs.contains("The oldest job has waited 30s. It times out in 30s."))
+    #expect(runner.logs.hasSuffix("GitHub reports in_progress for pool."))
+    #expect(runner.delays == [15, 15, 15])
+  }
+
   @Test(arguments: ["already locked", "Another active Homebrew process"])
   static func retriesOnlyBusyHomebrewLocks(message: String) throws {
     let runner = Runner()
