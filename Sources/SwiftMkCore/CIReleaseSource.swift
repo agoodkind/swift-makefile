@@ -17,7 +17,7 @@ package struct CIReleaseSource {
 
   private let workflow: CIWorkflowSupport
 
-  package init() { workflow = CIWorkflowSupport() }
+  package init() { self.init(workflow: CIWorkflowSupport()) }
   init(workflow: CIWorkflowSupport) { self.workflow = workflow }
 
   package func run() throws {

@@ -31,7 +31,7 @@ package struct CIWatchQueue {
   private static let pollInterval: TimeInterval = 15
   private let workflow: CIWorkflowSupport
 
-  package init() { workflow = CIWorkflowSupport() }
+  package init() { self.init(workflow: CIWorkflowSupport()) }
   init(workflow: CIWorkflowSupport) { self.workflow = workflow }
 
   package func run(poolLabel: String, timeoutSeconds: Int) throws {

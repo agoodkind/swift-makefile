@@ -31,7 +31,7 @@ package struct CIRunnerPlan {
   private static let waitLimit: TimeInterval = 1_800
   private let workflow: CIWorkflowSupport
 
-  package init() { workflow = CIWorkflowSupport() }
+  package init() { self.init(workflow: CIWorkflowSupport()) }
   init(workflow: CIWorkflowSupport) { self.workflow = workflow }
 
   private var fork: Bool { workflow.value("IS_FORK_PR") == "true" }
